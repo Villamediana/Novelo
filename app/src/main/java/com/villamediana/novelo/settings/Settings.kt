@@ -125,6 +125,8 @@ data class NoveloSettings(
     val alarmByDefault: Boolean = true,
     /** The sound the alarm rings with (a uri from Android's sound picker); empty: the phone's alarm sound. */
     val alarmSound: String = "",
+    /** Hoje › "Vale adiantar" (1.82): the model points to what is worth doing soon (a look a day). */
+    val advice: Boolean = true,
 ) {
     val provider: Provider get() = Providers.of(apiProvider)
 
@@ -186,6 +188,7 @@ class Settings(private val context: Context, scope: CoroutineScope) {
             tabsHidden = p[TABS_HIDDEN].orEmpty(),
             alarmByDefault = p[ALARM_DEFAULT] ?: true,
             alarmSound = p[ALARM_SOUND].orEmpty(),
+            advice = p[ADVICE] ?: true,
         )
     }
 
@@ -245,6 +248,7 @@ class Settings(private val context: Context, scope: CoroutineScope) {
     suspend fun setHintSeen() = store.edit { it[HINT_SEEN] = true }
     suspend fun setLockSensitive(on: Boolean) = store.edit { it[LOCK_SENSITIVE] = on }
     suspend fun setAlarmByDefault(on: Boolean) = store.edit { it[ALARM_DEFAULT] = on }
+    suspend fun setAdvice(on: Boolean) = store.edit { it[ADVICE] = on }
 
     /** The alarm's sound ([uri]: from Android's sound picker; empty: the phone's alarm sound). */
     suspend fun setAlarmSound(uri: String) = store.edit { p -> if (uri.isBlank()) p.remove(ALARM_SOUND) else p[ALARM_SOUND] = uri }
@@ -303,6 +307,7 @@ class Settings(private val context: Context, scope: CoroutineScope) {
         val TAB_ORDER = stringPreferencesKey("tab_order")
         val TABS_HIDDEN = stringPreferencesKey("tabs_hidden")
         val ALARM_DEFAULT = booleanPreferencesKey("alarm_default")
+        val ADVICE = booleanPreferencesKey("advice")
         val ALARM_SOUND = stringPreferencesKey("alarm_sound")
         val BACKUP_FOLDER = stringPreferencesKey("backup_folder")
         val BACKUP_PLACE = stringPreferencesKey("backup_place")

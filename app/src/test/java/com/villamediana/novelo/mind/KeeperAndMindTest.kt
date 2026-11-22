@@ -1524,4 +1524,31 @@ class KeeperAndMindTest {
         val today = DayDiary.bounds(now, zone)
         assertTrue(listOf(a, b).all { db.entries().get(it)!!.dueAt!! in today })
     }
+
+    // ------------------------------------------------------------------ 1.83: her day, the steps that matter
+
+    @Test
+    fun puttingInHojeKeepsTheDueDay() = runBlocking {
+        val dueAt = now + 20 * 86_400_000L
+        val party = db.entries().insert(Entry(kind = "task", title = "Aniversário de casamento", status = "todo", dueAt = dueAt, createdAt = now, updatedAt = now))
+        keeper().apply(Brain.parse("""{"update":[{"id":$party,"today":true,"due":null}]}""")!!, captureId = null)
+        val e = db.entries().get(party)!!
+        assertEquals(dueAt, e.dueAt)
+        assertEquals(DayDiary.bounds(now, zone).first, e.myDay)
+        keeper().apply(Brain.parse("""{"update":[{"id":$party,"today":false}]}""")!!, captureId = null)
+        assertNull(db.entries().get(party)!!.myDay)
+    }
+
+    @Test
+    fun onlyTheStepsTheAnswerChoseGoWithItAndComeBack() = runBlocking {
+        val party = db.entries().insert(Entry(kind = "task", title = "Festa", status = "todo", steps = Steps.write(listOf(com.villamediana.novelo.data.Step("convidar"), com.villamediana.novelo.data.Step("pedir o bolo"))), createdAt = now, updatedAt = now))
+        val m = mind(FakeEars(""), FakeThinker(ArrayDeque(listOf("""{"reply":"Comece pelo bolo.","show":[$party],"show_steps":{"$party":["Pedir o bolo"],"999":["x"]}}"""))))
+        m.write("o que eu faço primeiro?")
+        val a = answered(m)
+        assertEquals(mapOf(party to listOf("Pedir o bolo")), a.shownSteps)
+        withTimeout(10_000) { while (!m.idle) kotlinx.coroutines.delay(20) }
+        // Brought back on opening, with the same steps.
+        val again = mind(FakeEars(""), FakeThinker(ArrayDeque()))
+        assertEquals(mapOf(party to listOf("Pedir o bolo")), (withTimeout(5_000) { again.state.first { it is MindState.Answer } } as MindState.Answer).shownSteps)
+    }
 }

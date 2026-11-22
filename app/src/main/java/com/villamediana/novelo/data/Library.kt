@@ -442,6 +442,13 @@ class Library(
         if (e.alarm != alarm) db.entries().update(e.copy(alarm = alarm, updatedAt = clock()))
     }
 
+    /** "Hoje" by hand (1.83): in Hoje today — or out of it — its due day untouched. */
+    suspend fun setMyDay(id: Long, on: Boolean, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) {
+        val e = db.entries().get(id)?.takeIf { it.kindEnum == Kind.TASK } ?: return
+        val day = if (on) com.villamediana.novelo.mind.DayDiary.bounds(clock(), zone).first else null
+        if (e.myDay != day) db.entries().update(e.copy(myDay = day, updatedAt = clock()))
+    }
+
     suspend fun setDue(id: Long, at: Long?, hasTime: Boolean) {
         val e = db.entries().get(id) ?: return
         db.entries().update(e.copy(dueAt = at, dueHasTime = at != null && hasTime, updatedAt = clock()))

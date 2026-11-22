@@ -120,6 +120,7 @@
     <string name="tab_links">Conexiones</string>
     <string name="search_kept">Buscar en lo que guardaste</string>
     <string name="clear">Limpiar</string>
+    <string name="section_upcoming">Próximos días</string>
     <string name="section_doing">En curso</string>
     <string name="section_late">Atrasadas</string>
     <string name="section_for_today">Para hoy</string>
@@ -581,4 +582,13 @@
     <string name="redo_now">ahora</string>
     <string name="redo_failed">No pude cambiar el tipo. Quedó como estaba.</string>
     <string name="redo_gone">Ese elemento ya no existe.</string>
+    <string name="advice_title">Vale adelantar</string>
+    <string name="advice_hide_all">Ocultar por hoy</string>
+    <string name="advice_hide">Ocultar</string>
+    <string name="settings_advice">Sugerencias en Hoy</string>
+    <string name="settings_advice_line">Novelo señala en Hoy lo que vale adelantar para no estorbar tus planes. Una mirada al día.</string>
+    <string name="today_chip">Hoy</string>
+    <string name="today_chip_on">En Hoy</string>
+    <string name="today_add">Poner en Hoy</string>
+    <string name="today_remove">Quitar de Hoy</string>
 </resources>

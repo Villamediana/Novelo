@@ -123,6 +123,30 @@ fun TabsSection() {
         }
         Spacer(Modifier.height(10.dp))
         Text(t(R.string.tabs_line), style = MaterialTheme.typography.bodySmall, color = NoveloColors.TextMuted, modifier = Modifier.padding(horizontal = 6.dp))
+        // Hoje › "Vale adiantar" (1.82): on or off.
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(groupShape(0, 1)).background(NoveloColors.Surface)
+                .clickable { graph.scope.launch { graph.settings.setAdvice(!s.advice) } }
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp).testTag("settings-advice"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(t(R.string.settings_advice), style = MaterialTheme.typography.titleMedium, color = NoveloColors.Text)
+                Text(t(R.string.settings_advice_line), style = MaterialTheme.typography.bodySmall, color = NoveloColors.TextMuted)
+            }
+            androidx.compose.material3.Switch(
+                checked = s.advice,
+                onCheckedChange = { on -> graph.scope.launch { graph.settings.setAdvice(on) } },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedTrackColor = NoveloColors.Accent,
+                    checkedThumbColor = NoveloColors.OnAccent,
+                    uncheckedTrackColor = NoveloColors.Surface2,
+                    uncheckedThumbColor = NoveloColors.TextFaint,
+                    uncheckedBorderColor = NoveloColors.Surface2,
+                ),
+            )
+        }
     }
 }
 

@@ -359,8 +359,40 @@ fun LibraryScreen(nav: Nav, screen: Screen.Library) {
                             val now = com.villamediana.novelo.ui.meds.rememberNow()
                             val day = com.villamediana.novelo.ui.meds.rememberToday(now)
                             val slots = remember(day?.slots, day?.lastNight, now / 60_000) { com.villamediana.novelo.ui.meds.fromNear(day?.lastNight.orEmpty() + day?.slots.orEmpty(), now) }
+                            // "Vale adiantar" (1.82): asked when Hoje opens (at most a look a day; on the app's scope, so leaving
+                            // doesn't waste one); only the ones still open show, a step ticked goes at once.
+                            val advisor = graph.advisor
+                            LaunchedEffect(Unit) { graph.scope.launch { advisor.refresh() } }
+                            val advice by advisor.tips.collectAsStateWithLifecycle()
+                            val tipped = remember(advice, list, now / 60_000) {
+                                val byId = list.associateBy { it.id }
+                                advice.mapNotNull { tip ->
+                                    // Not one already in Hoje (it came in meanwhile): never twice on the same screen.
+                                    val e = byId[tip.entryId]?.takeIf { it.kindEnum == Kind.TASK && it.statusEnum != Status.DONE && !com.villamediana.novelo.mind.Advisor.inHoje(it, now, ZoneId.systemDefault()) } ?: return@mapNotNull null
+                                    if (tip.step != null && com.villamediana.novelo.mind.Steps.read(e.steps).none { it.text == tip.step && !it.done }) null else tip to e
+                                }
+                            }
+                            val adviceLabel = t(R.string.advice_title)
                             Entries(
                                 f, sectionsFor(f, list, showDone, now = now), list, terms = null, showDone = showDone, onShowDone = { showDone = !showDone }, open = open, toggle = toggle,
+                                top = if (tipped.isEmpty()) null else ({
+                                    item(key = "advice") {
+                                        AdviceBlock(
+                                            tipped,
+                                            onTick = { tip, e ->
+                                                graph.scope.launch {
+                                                    val k = tip.step?.let { s -> com.villamediana.novelo.mind.Steps.read(e.steps).indexOfFirst { it.text == s } }
+                                                    if (k != null && k >= 0) graph.library.toggleStep(e.id, k) else com.villamediana.novelo.ui.home.tick(graph.library, e)
+                                                }
+                                            },
+                                            onOpen = open,
+                                            onHide = advisor::hide,
+                                            onHideAll = advisor::hideAll,
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }),
+                                topLabels = if (tipped.isEmpty()) emptyList() else listOf(adviceLabel),
                                 toggleAt = toggleAt, fold = t(R.string.section_done_today), folded = !showDoneToday, onFold = { showDoneToday = !showDoneToday },
                                 doses = day?.let { d ->
                                     DayDoses(
@@ -784,6 +816,9 @@ private fun Modifier.fadingEdges(scroll: androidx.compose.foundation.ScrollState
 
 private val DOING: String get() = t(R.string.section_doing)
 
+/** How many days after today Hoje looks ahead ("Próximos dias"): tomorrow and the two after it. */
+const val UPCOMING_DAYS = 3
+
 /** How each tab groups what is kept. */
 fun sectionsFor(filter: Filter, all: List<Entry>, showDone: Boolean, zone: ZoneId = ZoneId.systemDefault(), now: Long = System.currentTimeMillis()): List<Pair<String?, List<Entry>>> {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -822,6 +857,8 @@ fun sectionsFor(filter: Filter, all: List<Entry>, showDone: Boolean, zone: ZoneI
                     // Its reminder rang a day before and it isn't done (nor due later): late.
                     e.remindAt != null && e.remindAt < from && e.dueAt == null -> late += e
                     e.dueAt != null && e.dueAt < endToday -> loose += e
+                    // Put in Hoje today by hand (1.83), whatever its day: for the day.
+                    e.inMyDay(startToday, endToday) -> loose += e
                 }
             }
             // Done with its hour from 2 hours ago on: still in its card, struck (as the medicines), then Feitas hoje (1.71).
@@ -829,7 +866,14 @@ fun sectionsFor(filter: Filter, all: List<Entry>, showDone: Boolean, zone: ZoneI
                 .mapNotNull { e -> todayTime(e, from, endToday)?.takeIf { it >= back }?.let { e to it } }
             timed += struck
             val repeating = open.filter { Repeat.repeats(it) }.map { it.id }.toSet()
-            val placed = (late.map { it.id } + timed.map { it.first.id } + loose.map { it.id }).toSet()
+            // The next days (1.82, Miguel: to remember ahead): what is due or reminds from tomorrow to [UPCOMING_DAYS]
+            // days on — not one that repeats (it would be there every day). By when, the soonest first.
+            val endUpcoming = today.plusDays(1L + UPCOMING_DAYS).atStartOfDay(zone).toInstant().toEpochMilli()
+            val placedToday = (late.map { it.id } + timed.map { it.first.id } + loose.map { it.id }).toSet()
+            fun upcomingAt(e: Entry): Long? = listOfNotNull(e.dueAt, e.remindAt).filter { it in endToday until endUpcoming }.minOrNull()
+            val upcoming = open.filter { it.id !in repeating && it.id !in placedToday }.mapNotNull { e -> upcomingAt(e)?.let { e to it } }
+                .sortedWith(compareBy<Pair<Entry, Long>> { it.second }.thenBy { it.first.createdAt }).map { it.first }
+            val placed = placedToday + upcoming.map { it.id }
             val doing = open.filter { it.statusEnum == Status.DOING && it.id !in placed && it.id !in repeating }
             val said = all.filter { it.createdAt >= startToday && it.kindEnum != Kind.TASK }
             val inCards = struck.map { it.first.id }.toSet()
@@ -841,6 +885,7 @@ fun sectionsFor(filter: Filter, all: List<Entry>, showDone: Boolean, zone: ZoneI
                 t(R.string.section_for_today) to timed.sortedBy { it.second }.map { it.first },
                 t(R.string.section_through_day) to loose.sortedBy { it.dueAt ?: it.createdAt },
                 DOING to doing,
+                t(R.string.section_upcoming) to upcoming,
                 (t(R.string.section_kept_today) to said).takeIf { SHOW_KEPT_TODAY },
                 t(R.string.section_done_today) to doneToday,
             )

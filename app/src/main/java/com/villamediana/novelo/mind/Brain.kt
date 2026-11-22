@@ -88,6 +88,35 @@ object Points : kotlinx.serialization.json.JsonTransformingSerializer<List<Strin
     }
 }
 
+/**
+ * The steps to show under each task shown ("show_steps"), however the model writes them: {"12": ["a", "b"]},
+ * {"12": "a"}, or [{"id": 12, "steps": ["a"]}] — always id → texts; anything else, none.
+ */
+object StepsShown : kotlinx.serialization.json.JsonTransformingSerializer<Map<String, List<String>>>(
+    kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>())),
+) {
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement {
+        fun texts(e: kotlinx.serialization.json.JsonElement?): kotlinx.serialization.json.JsonArray = kotlinx.serialization.json.JsonArray(
+            when (e) {
+                is kotlinx.serialization.json.JsonArray -> e.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p !is kotlinx.serialization.json.JsonNull } }
+                is kotlinx.serialization.json.JsonNull, null -> emptyList()
+                is kotlinx.serialization.json.JsonPrimitive -> listOf(e)
+                else -> emptyList()
+            }.map { kotlinx.serialization.json.JsonPrimitive(it.content) },
+        )
+        val pairs = when (element) {
+            is kotlinx.serialization.json.JsonObject -> element.entries.map { (k, v) -> k to texts(v) }
+            is kotlinx.serialization.json.JsonArray -> element.mapNotNull { o ->
+                val obj = o as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val id = (obj["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                id to texts(obj["steps"])
+            }
+            else -> emptyList()
+        }
+        return kotlinx.serialization.json.JsonObject(pairs.mapNotNull { (k, v) -> Regex("""\d+""").find(k)?.value?.let { it to v } }.toMap())
+    }
+}
+
 /** The same for ids ("show": 12). */
 object Longs : kotlinx.serialization.json.JsonTransformingSerializer<List<Long>>(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<Long>())) {
     override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement) = oneOrMany(element)
@@ -131,6 +160,8 @@ data class Plan(
     val period: Period? = null,
     /** Entries that answer a question, to show. */
     @Serializable(with = Longs::class) val show: List<Long> = emptyList(),
+    /** Under each task shown, only these of its steps (by their words); a task not here shows none. */
+    @SerialName("show_steps") @Serializable(with = StepsShown::class) val showStepsByKey: Map<String, List<String>> = emptyMap(),
     /** Photos that answer a question (foto#N → N), to show. */
     @SerialName("show_photos") @Serializable(with = Longs::class) val showPhotos: List<Long> = emptyList(),
     /** Medicines that answer a question (remédio#N → N), to show. */
@@ -142,6 +173,9 @@ data class Plan(
     /** Medicines made, changed, taken or taken off (the Remédios tab). */
     val meds: List<MedAsk> = emptyList(),
 ) {
+    /** [showStepsByKey] by id. */
+    val showSteps: Map<Long, List<String>> get() = showStepsByKey.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v.map(String::trim).filter(String::isNotEmpty) } }.toMap()
+
     val wantsLookup: Boolean get() = search.isNotEmpty() || period?.from != null || period?.to != null
     val isLookupOnly: Boolean get() = wantsLookup && create.isEmpty() && update.isEmpty() && show.isEmpty() && showPhotos.isEmpty() && meds.isEmpty() && showMeds.isEmpty()
 }
@@ -215,6 +249,8 @@ data class NewItem(
     @Serializable(with = Picks::class) val files: List<Int> = emptyList(),
     /** Its reminder rings as an alarm (true) or only notifies (false); null: as she set in Ajustes. */
     val alarm: Boolean? = null,
+    /** Tasks: in Hoje today (her day), its due day untouched. */
+    val today: Boolean? = null,
 )
 
 /** How a reminder comes back, as the model says it: every day, week (on [days], 1 = Monday) or month, at [times] when more than one a day; "none" stops it. */
@@ -252,6 +288,8 @@ data class Change(
     @Serializable(with = Picks::class) val files: List<Int> = emptyList(),
     /** Its reminder rings as an alarm (true) or only notifies (false); null: as it was. */
     val alarm: Boolean? = null,
+    /** Tasks: put in Hoje today (true) or taken out (false) — its due day untouched. */
+    val today: Boolean? = null,
 )
 
 /**
@@ -294,8 +332,8 @@ Ela também pode:
   Se a notícia vem num relato do dia dela, o relato inteiro vai também pro diário.
 - dar notícia de um remédio (mudou a dose ou o horário, acabou, parou, tomou ou deu a dose de agora): mude o remédio de REMÉDIOS pelo id em "meds".
 - corrigir, completar ou desfazer o que acabou de falar, ou se referir ao que acabou de falar: o item está em ÚLTIMAS COISAS GUARDADAS e em ANTES DISSO (a última conversa); mexa nele pelo id em "update" (ou apague com "delete": true) em vez de criar outro. ANTES DISSO serve só pra entender a que ela se refere: o que está ali já foi guardado — nunca crie de novo nem leve de novo pro diário.
-- perguntar alguma coisa (quando falou de algo, qual era uma senha, como está um projeto, o que ela devia fazer): responda em "reply" usando só o que está no contexto. Pergunta não cria item. A resposta basta: não mostre de onde ela saiu. "show" (ids dos itens), "show_photos" (foto#N) e "show_meds" (remédio#N) são só pra quando os próprios itens são a resposta e ela vai querer vê-los, marcá-los ou abri-los — ela pede pra ver, mostrar ou listar ("me mostra", "quais são", "o que tenho pra hoje", "quais tarefas eu devia fazer") ou pede uma foto. As tarefas em "show" aparecem pra ela numa lista pra marcar ali mesmo, com as etapas de cada uma: na "reply" não repita os títulos delas, diga só o porquê em poucas palavras.
-- pedir pra organizar o dia ou montar uma lista do que fazer ("cria uma lista pra eu me organizar", "organiza meu dia", "coloca essas pra hoje"): a aba Hoje do app já é essa lista. Escolha as tarefas (as que ela disse; as de ANTES DISSO quando ela fala delas — "essas", "cria uma aí"; ou as mais urgentes), ponha "due" de hoje em cada uma pelo id em "update" e mostre-as em "show". Não crie uma tarefa nem uma nota com a lista.
+- perguntar alguma coisa (quando falou de algo, qual era uma senha, como está um projeto, o que ela devia fazer): responda em "reply" usando só o que está no contexto. Pergunta não cria item. A resposta basta: não mostre de onde ela saiu. "show" (ids dos itens), "show_photos" (foto#N) e "show_meds" (remédio#N) são só pra quando os próprios itens são a resposta e ela vai querer vê-los, marcá-los ou abri-los — ela pede pra ver, mostrar ou listar ("me mostra", "quais são", "o que tenho pra hoje", "quais tarefas eu devia fazer") ou pede uma foto. Mostre só os que respondem de fato: poucos, o mais importante primeiro — nunca tudo o que há. As tarefas em "show" aparecem pra ela numa lista pra marcar ali mesmo; de cada uma, só as etapas que importam pro que ela perguntou (as próximas a fazer, as que vale adiantar) vão em "show_steps": {"id": ["o texto exato da etapa", …]} — a tarefa que não está em show_steps aparece sem etapas. Na "reply" não repita os títulos nem as etapas: diga só o porquê, em uma ou duas frases curtas.
+- pedir pra organizar o dia ou montar uma lista do que fazer ("cria uma lista pra eu me organizar", "organiza meu dia", "coloca essas pra hoje"): a aba Hoje do app já é essa lista. Escolha as tarefas (as que ela disse; as de ANTES DISSO quando ela fala delas — "essas", "cria uma aí"; ou as mais urgentes), ponha cada uma no Hoje com "today": true pelo id em "update" — o prazo dela continua o mesmo: nunca mude o "due" pra isso — e mostre-as em "show". Não crie uma tarefa nem uma nota com a lista.
 
 Como preencher:
 - Use as palavras dela. Título curto (até ~8 palavras) que diz do que se trata — nunca o tipo do item. Corpo com os detalhes ditos, sem inventar nada. Nota com mais de um assunto: um parágrafo por assunto (uma linha em branco entre eles, "\n\n").
@@ -331,18 +369,18 @@ Como preencher:
 - Das fotos e dos arquivos você vê o que o celular disse deles e o texto lido (dos arquivos, o nome e o tipo) — nunca a foto nem o arquivo inteiro. Um documento, ou qualquer arquivo que ela vá querer achar de novo, tem sempre o item dele (em geral uma nota, com um título que diz o que é), mesmo quando ela o manda contando o dia. Não copie o conteúdo do arquivo pros itens.
 - keep_audio: true quando ela falou (não escreveu) e o som do que gravou é o que vale guardar, porque as palavras não dão conta dele — uma melodia que ela canta ou cantarola pra não esquecer, um som que quer mostrar. O áudio fica junto do que você criar ou mudar. Quando o texto basta, deixe de fora.
 - Se, pra responder, faltar algo que não está no contexto, peça pra procurar e deixe o resto vazio: "search" com as palavras a procurar e/ou "period" com o intervalo de dias (from e to, AAAA-MM-DD) quando a pergunta é sobre um tempo — o que foi guardado, feito ou vence nesses dias. Você recebe os resultados e responde em seguida.
-- reply: no idioma dela, calorosa e curta — o que ficou guardado, ou a resposta. Quando há mais de uma coisa a dizer, separe em vez de juntar num parágrafo comprido: frases curtas, um parágrafo por assunto (uma linha em branco entre eles) e, quando lista coisas, uma por linha começando com "- ". Sem outra marcação (nada de ** nem #).
+- reply: no idioma dela, calorosa e curta — o que ficou guardado, ou a resposta. Quando há mais de uma coisa a dizer, separe em vez de juntar num parágrafo comprido: frases curtas, um parágrafo por assunto (uma linha em branco entre eles) e, quando lista coisas, uma por linha começando com "- ". Sem outra marcação (nada de ** nem #). "Ela" é só o jeito de falar da pessoa aqui: na reply, fale com ela sem supor gênero (nada de "ocupada" ou "ocupado", "pronta" ou "pronto").
 - Escreva só os campos que usar: vazio, null, false ou [] ficam de fora. A resposta fica curta.
 
 Responda somente com um objeto JSON. Um exemplo do jeito (só o que foi usado):
 {"reply": "...", "create": [{"kind": "task", "title": "...", "due": "AAAA-MM-DD"}], "update": [{"id": 12, "add_steps": ["..."]}]}
 Os campos que existem:
 - reply
-- create: [{kind (task, note ou diary), title, body, summary, tags, entities [{name, type}], category, due, remind_at, alarm, repeat, check_in_at, steps, status, sensitive, related, photos [números], files [números]}]
-- update: [{id, status, steps_done, add_steps, title, append, body, summary, category, due, remind_at, alarm, repeat, check_in_at, entities, delete, photos [números], files [números]}]
+- create: [{kind (task, note ou diary), title, body, summary, tags, entities [{name, type}], category, due, remind_at, alarm, repeat, check_in_at, steps, status, sensitive, related, photos [números], files [números], today}]
+- update: [{id, status, steps_done, add_steps, title, append, body, summary, category, due, remind_at, alarm, repeat, check_in_at, entities, delete, photos [números], files [números], today}]
 - categories: [{name, to}]
 - meds: [{id, name, strength, dose, amount, person, times, every_hours, days, start, end, notes, alarm, photos [números], taken, taken_at, taken_count, untaken_at, delete}]
-- search, period {from, to}, show, show_photos, show_meds, keep_audio
+- search, period {from, to}, show, show_steps, show_photos, show_meds, keep_audio
 """.trim()
 
     /**
@@ -605,6 +643,8 @@ Os campos que existem:
         e.category?.takeIf { e.kindEnum == Kind.TASK }?.let { append(" · categoria ").append(it) }
         e.dueAt?.let { append(" · prazo ").append(if (e.dueHasTime) stamp(it, zone) else day(it, zone)) }
         e.doneAt?.let { append(" · feito em ").append(day(it, zone)) }
+        // Put in Hoje today (by hand or asked): said, so "essas" and the day's list are known.
+        if (e.isOpenTask && e.myDay != null && day(e.myDay, zone) == day(now, zone)) append(" · no Hoje")
         if (e.statusEnum != Status.DONE) e.remindAt?.let { r ->
             // A reminder that rang isn't done: its hour stays said.
             if (r > now) append(" · lembrete ").append(stamp(r, zone))

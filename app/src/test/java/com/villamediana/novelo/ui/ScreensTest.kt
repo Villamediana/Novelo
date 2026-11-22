@@ -1165,11 +1165,41 @@ class ScreensTest {
     }
 
     @Test
+    fun hojeLooksAheadAndPointsToWhatIsWorthDoingSoon() {
+        val ids = seed()
+        val trip = runBlocking {
+            graph.db.entries().insert(
+                Entry(kind = "task", title = "Viagem pra Floripa", status = "todo", dueAt = LocalDate.now(zone).plusDays(6).atStartOfDay(zone).toInstant().toEpochMilli(),
+                    steps = Steps.write(listOf(Step("reservar o hotel"), Step("comprar protetor"))), createdAt = now - day, updatedAt = now),
+            )
+        }
+        apiThatAnswers("""{"tips":[{"id":$trip,"step":"reservar o hotel","why":"a viagem é em 6 dias e os hotéis lotam"},{"id":${ids["gift"]},"why":"o presente pode levar dias pra chegar"},{"id":${ids["contract"]},"why":"já está no Hoje"}]}""")
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { LibraryScreen(Nav().apply { go(Screen.Library(Filter.TODAY)) }, Screen.Library(Filter.TODAY)) } }
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("advice").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Vale adiantar").assertExists()
+        compose.onNodeWithText("reservar o hotel").assertExists()
+        // One already in Hoje (tomorrow's contract, in Próximos dias) isn't repeated up there.
+        compose.onNodeWithText("já está no Hoje", substring = true).assertDoesNotExist()
+        // Tomorrow's contract is in Próximos dias.
+        compose.onNodeWithTag("entries").performScrollToNode(androidx.compose.ui.test.hasText("Próximos dias"))
+        compose.onNodeWithText("Fechar contrato da torre de Campinas").assertExists()
+        compose.onNodeWithTag("entries").performScrollToIndex(0)
+        compose.mainClock.advanceTimeBy(500)
+        shot("99-today-advice")
+        // Ticked there, the step is done in the task (and the line goes); "Ocultar por hoje" hides the rest.
+        compose.onNodeWithTag("advice-0").onChildren().onFirst().performClick()
+        compose.waitUntil(5_000) { runBlocking { Steps.read(graph.db.entries().get(trip)!!.steps)[0].done } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("reservar o hotel").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("advice-hide-all").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("advice").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
     fun aQuestionIsAnsweredInLinesWithItsTasksToTickRightThere() {
         val ids = seed()
         val more = runBlocking { graph.db.entries().insert(Entry(kind = "task", title = "Arrumar o armário", status = "todo", steps = Steps.write(listOf(Step("separar roupas"), Step("doar o que não serve"))), createdAt = now - day, updatedAt = now)) }
         apiThatAnswers(
-            """{"reply":"Eu começaria por estas, que estão mais perto do prazo.\n\n- O IPVA vence hoje\n- O armário dá pra fazer em partes\n\nO resto pode esperar a semana.","show":[${ids["pay"]},$more]}""",
+            """{"reply":"Eu começaria por estas, que estão mais perto do prazo.\n\n- O IPVA vence hoje\n- O armário dá pra fazer em partes\n\nO resto pode esperar a semana.","show":[${ids["pay"]},$more],"show_steps":{"$more":["doar o que não serve"]}}""",
         )
         compose.setContent { NoveloTheme(ThemeMode.LIGHT) { HomeScreen(Nav(), talkAbout = null, onTalkHandled = {}) } }
         graph.mind.write("quais tarefas você acha que seria bom eu fazer pra não ficar pra trás?")
@@ -1181,9 +1211,17 @@ class ScreensTest {
         compose.onNodeWithText("O IPVA vence hoje").assertExists()
         compose.onNodeWithText("O resto pode esperar a semana.").assertExists()
         compose.onNodeWithText("Nova tarefa").assertDoesNotExist()
+        // Only the step the answer chose (1.83), and no "o que você escreveu" for a question.
+        compose.onNodeWithText("separar roupas").assertDoesNotExist()
+        compose.onNodeWithText("o que você escreveu").assertDoesNotExist()
+        // "Hoje" by hand on the one not in Hoje by its dates; the one due today has none.
+        compose.onNodeWithTag("my-day-${ids["pay"]}").assertDoesNotExist()
+        compose.onNodeWithTag("my-day-$more").performScrollTo().performClick()
+        compose.waitUntil(5_000) { runBlocking { graph.db.entries().get(more)!!.myDay != null } }
         shot("02b-home-answer-list")
         // A step ticked there is ticked in the task itself; the circle ticks the task.
         compose.onNodeWithTag("answer-step-$more-1").performScrollTo().performClick()
+        compose.onNodeWithTag("answer-step-$more-0").assertDoesNotExist()
         compose.waitUntil(5_000) { runBlocking { Steps.read(graph.db.entries().get(more)!!.steps)[1].done } }
         compose.onNodeWithTag("answer-task-${ids["pay"]}").performScrollTo()
         compose.onNodeWithTag("answer-task-${ids["pay"]}").onChildren().onFirst().performClick()

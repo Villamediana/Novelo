@@ -34,6 +34,9 @@ import com.villamediana.novelo.data.Entry
 import com.villamediana.novelo.data.Kind
 import com.villamediana.novelo.data.Status
 import com.villamediana.novelo.mind.Steps
+import com.villamediana.novelo.mind.same
+import com.villamediana.novelo.ui.components.StitchColor
+import com.villamediana.novelo.ui.components.stitched
 import com.villamediana.novelo.remind.Repeat
 import com.villamediana.novelo.settings.t
 import com.villamediana.novelo.ui.components.CheckCircle
@@ -109,9 +112,10 @@ internal fun ReplyText(reply: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp).testTag("reply"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         blocks.forEachIndexed { i, b ->
             when (b) {
+                // The first paragraph a size up only when it is short (a long one in the big size read as a wall, 1.83).
                 is Reply.Block.Para -> Text(
                     b.text,
-                    style = if (i == 0) MaterialTheme.typography.titleLarge else NoveloText.Diary,
+                    style = if (i == 0 && b.text.length <= LEAD) MaterialTheme.typography.titleLarge else NoveloText.Diary,
                     color = NoveloColors.Text,
                 )
                 is Reply.Block.Points -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -128,6 +132,9 @@ internal fun ReplyText(reply: String) {
     }
 }
 
+/** Up to this long, the answer's first paragraph is a size up. */
+private const val LEAD = 100
+
 /**
  * The items that answer, as a list to tick right there (the tasks she asked about, what to do today):
  * a circle that ticks the task itself — one that repeats, the time that counts now — and its steps under
@@ -139,27 +146,63 @@ internal fun AnswerList(
     onOpen: (Long) -> Unit,
     onToggle: (Entry) -> Unit,
     onToggleStep: (Long, Int) -> Unit,
+    /** Under each task, only the steps the answer chose (1.83); a task not here shows none. */
+    steps: Map<Long, List<String>> = emptyMap(),
+    /** "Hoje" by hand: in Hoje today, or out of it (its due day untouched). */
+    onMyDay: (Entry, Boolean) -> Unit = { _, _ -> },
     now: Long = System.currentTimeMillis(),
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
     Column(Modifier.fillMaxWidth().testTag("answer-list"), verticalArrangement = Arrangement.spacedBy(GroupGap)) {
         entries.forEachIndexed { i, e ->
+            val shape = groupShape(i, entries.size)
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(groupShape(i, entries.size))
+                    .clip(shape)
                     .background(NoveloColors.Surface)
+                    // The seam the cards have (1.83: the list looked bare without it).
+                    .stitched(shape, StitchColor)
                     .padding(end = 16.dp, top = 6.dp, bottom = 6.dp),
             ) {
-                if (e.kindEnum == Kind.TASK) TaskLine(e, now, zone, onOpen, onToggle, onToggleStep)
+                if (e.kindEnum == Kind.TASK) TaskLine(e, steps[e.id].orEmpty(), now, zone, onOpen, onToggle, onToggleStep, onMyDay)
                 else OtherLine(e, onOpen)
             }
         }
     }
 }
 
+/**
+ * Whether a task is in Hoje by its dates (due or reminding today, or before): the "Hoje" by hand is for the others.
+ */
+internal fun inHojeByDate(e: Entry, now: Long, zone: ZoneId): Boolean {
+    val end = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return Repeat.repeats(e) || (e.dueAt != null && e.dueAt < end) || (e.remindAt != null && e.remindAt < end)
+}
+
+/** "Hoje": a quiet chip that puts the task in Hoje today (in the accent once it is), or takes it out. */
 @Composable
-private fun TaskLine(e: Entry, now: Long, zone: ZoneId, onOpen: (Long) -> Unit, onToggle: (Entry) -> Unit, onToggleStep: (Long, Int) -> Unit) {
+internal fun MyDayChip(e: Entry, now: Long, zone: ZoneId, onMyDay: (Entry, Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val day = com.villamediana.novelo.mind.DayDiary.bounds(now, zone)
+    val on = e.inMyDay(day.first, day.last + 1)
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(if (on) NoveloColors.Accent.copy(alpha = 0.13f) else NoveloColors.Surface2)
+            .clickable { onMyDay(e, !on) }
+            .semantics { contentDescription = t(if (on) R.string.today_remove else R.string.today_add) }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("my-day-${e.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(NoveloIcons.Sun, null, tint = if (on) NoveloColors.Accent else NoveloColors.TextMuted, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(t(if (on) R.string.today_chip_on else R.string.today_chip), style = MaterialTheme.typography.labelMedium, color = if (on) NoveloColors.Accent else NoveloColors.TextMuted)
+    }
+}
+
+@Composable
+private fun TaskLine(e: Entry, chosen: List<String>, now: Long, zone: ZoneId, onOpen: (Long) -> Unit, onToggle: (Entry) -> Unit, onToggleStep: (Long, Int) -> Unit, onMyDay: (Entry, Boolean) -> Unit) {
     // One that repeats: the time that counts now, done or not (the task itself stays open).
     val done = if (Repeat.repeats(e)) Repeat.current(e, now, zone)?.let { it in Repeat.doneOf(e) } ?: false else e.statusEnum == Status.DONE
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp).testTag("answer-task-${e.id}")) {
@@ -187,9 +230,12 @@ private fun TaskLine(e: Entry, now: Long, zone: ZoneId, onOpen: (Long) -> Unit, 
                 }
             }
         }
+        // Not in Hoje by its dates: a touch puts it there (its due day stays).
+        if (!done && !inHojeByDate(e, now, zone)) MyDayChip(e, now, zone, onMyDay, Modifier.padding(start = 6.dp))
     }
-    val steps = remember(e.steps) { Steps.read(e.steps) }
-    steps.forEachIndexed { k, s ->
+    // Only the steps the answer chose (the next ones, the ones worth doing now), in the task's order — never all of them.
+    val steps = remember(e.steps, chosen) { Steps.read(e.steps).withIndex().filter { (_, s) -> chosen.any { c -> Steps.same(c, s.text) } } }
+    steps.forEach { (k, s) ->
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier

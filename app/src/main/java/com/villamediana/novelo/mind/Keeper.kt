@@ -76,6 +76,8 @@ class Keeper(
 
         // The diary's day: when the photos were taken, or now (never one ahead of now).
         val diaryDay = diaryAt?.coerceAtMost(now) ?: now
+        // In Hoje by hand ("today"): today's start, the due day untouched.
+        val myDay = DayDiary.bounds(now, z).first
         for (item in distinct(plan.create)) {
             val kind = Kind.of(item.kind) ?: continue
             // One diary a day: the day's story told again goes on in the diary already there.
@@ -114,6 +116,7 @@ class Keeper(
                 if (e.dueAt == null && due != null) e = e.copy(dueAt = due.first, dueHasTime = due.second)
                 if (remindAt != null && (e.remindAt == null || e.remindAt <= now)) e = e.copy(remindAt = remindAt, rungAt = null, alarm = item.alarm ?: e.alarm)
                 if (e.category == null) category(item.category)?.let { e = e.copy(category = it) }
+                if (item.today == true) e = e.copy(myDay = myDay)
                 val joins = item.photos.isNotEmpty() || item.files.isNotEmpty()
                 if (e != twin || joins) db.entries().update(e.copy(updatedAt = now))
                 // Changed or not, it is what she asked for: its card is there in the answer.
@@ -149,6 +152,7 @@ class Keeper(
                 category = if (kind == Kind.TASK) category(item.category) else null,
                 // A note the model saw worth it: its points too, "Em tópicos" (a task, the diary: never).
                 summary = if (kind == Kind.NOTE) Summary.keep(item.summary) else "",
+                myDay = myDay.takeIf { kind == Kind.TASK && item.today == true },
             )
             val id = db.entries().insert(entry)
             known += id
@@ -194,6 +198,8 @@ class Keeper(
                 if (points.isNotEmpty()) e = e.copy(summary = points) else if (rewritten) e = e.copy(summary = "")
             }
             Brain.time(change.due, z, base)?.let { (ms, hasTime) -> e = e.copy(dueAt = ms, dueHasTime = hasTime) }
+            // In Hoje today, or out of it — its due day as it was.
+            change.today?.takeIf { e.kindEnum == Kind.TASK }?.let { on -> e = e.copy(myDay = if (on) myDay else null) }
             ahead(change.remindAt)?.let { e = e.copy(remindAt = it) }
             ahead(change.checkInAt)?.let { e = e.copy(checkInAt = it) }
             change.alarm?.let { e = e.copy(alarm = it) }
