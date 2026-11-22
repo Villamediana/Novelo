@@ -10,6 +10,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -999,8 +1003,9 @@ class ScreensTest {
         compose.onNodeWithTag("repeat-day-$b").performClick()
         compose.mainClock.advanceTimeBy(500)
         shot("58-reminder-repeat")
-        compose.onNodeWithTag("reminder-save").performClick()
-        val rule = runBlocking { withTimeout(5_000) { var r: com.villamediana.novelo.remind.Repeat? = null; while (r == null) { r = com.villamediana.novelo.remind.Repeat.read(graph.db.entries().get(id)!!.repeat); if (r == null) kotlinx.coroutines.delay(20) }; r } }
+        // Nothing to save: it is kept as it is set (1.82).
+        compose.onNodeWithTag("reminder-save").assertDoesNotExist()
+        val rule = runBlocking { withTimeout(5_000) { var r: com.villamediana.novelo.remind.Repeat? = null; while (r == null || r.days.size < 3) { r = com.villamediana.novelo.remind.Repeat.read(graph.db.entries().get(id)!!.repeat); if (r == null || r.days.size < 3) kotlinx.coroutines.delay(20) }; r } }
         assertEquals(com.villamediana.novelo.remind.Repeat.WEEK, rule.every)
         assertTrue("${rule.days}", a in rule.days && b in rule.days)
         assertTrue(runBlocking { graph.db.entries().get(id)!!.remindAt!! } > System.currentTimeMillis())
@@ -1019,9 +1024,9 @@ class ScreensTest {
         shot("58b-reminder-alarm")
         compose.onNodeWithTag("alarm-toggle").performClick()
         compose.onNodeWithText("Só uma notificação").assertExists()
-        compose.onNodeWithTag("reminder-save").performClick()
-        val e = runBlocking { withTimeout(5_000) { var x = graph.db.entries().get(id)!!; while (x.remindAt == null) { kotlinx.coroutines.delay(20); x = graph.db.entries().get(id)!! }; x } }
-        assertTrue(!e.alarm)
+        // Opening it put the reminder (as Ajustes says: an alarm); turned off, it is kept so at once.
+        val e = runBlocking { withTimeout(5_000) { var x = graph.db.entries().get(id)!!; while (x.remindAt == null || x.alarm) { kotlinx.coroutines.delay(20); x = graph.db.entries().get(id)!! }; x } }
+        assertTrue(e.remindAt != null && !e.alarm)
     }
 
     @Test
@@ -1096,6 +1101,94 @@ class ScreensTest {
         compose.onNodeWithTag("step-editor").performImeAction()
         compose.waitUntil(5_000) { steps().size == 2 }
         assertEquals(listOf("caminhão", "caixas"), steps().map { it.text })
+    }
+
+    @Test
+    fun aStepIsKeptAsItIsWrittenAndTheCursorGoesWhereTheFingerWas() {
+        val id = runBlocking { graph.db.entries().insert(Entry(kind = "task", title = "Mudança", status = "todo", createdAt = now, updatedAt = now)) }
+        fun steps() = runBlocking { com.villamediana.novelo.mind.Steps.read(graph.db.entries().get(id)!!.steps).map { it.text } }
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { EntryScreen(Nav(), id) } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Mudança").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Etapas").performClick()
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("step-new").fetchSemanticsNodes().isNotEmpty() }
+        // No button and no Enter: a pause and it is there; more words, the same step written again.
+        compose.onNodeWithTag("step-new").performTextInput("comprar caixas")
+        compose.waitUntil(5_000) { steps() == listOf("comprar caixas") }
+        compose.onNodeWithTag("step-new").performTextInput(" grandes")
+        compose.waitUntil(5_000) { steps() == listOf("comprar caixas grandes") }
+        // Enter: the next one starts.
+        compose.onNodeWithTag("step-new").performTextInput("\n")
+        compose.onNodeWithTag("step-new").performTextInput("fita")
+        compose.waitUntil(5_000) { steps() == listOf("comprar caixas grandes", "fita") }
+        compose.onNodeWithTag("step-new").assert(androidx.compose.ui.test.hasText("fita"))
+        // A tap at the start of a step's words: the cursor there, not at the end.
+        compose.onNodeWithTag("step-new").performTextInput("\n")
+        compose.waitUntil(3_000) { compose.onAllNodesWithText("comprar caixas grandes").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("comprar caixas grandes").performTouchInput { click(androidx.compose.ui.geometry.Offset(12.dp.toPx(), height / 2f)) }
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("step-editor").fetchSemanticsNodes().isNotEmpty() }
+        val at = compose.onNodeWithTag("step-editor").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange]
+        assertTrue("$at", at.start <= 2)
+        shot("97-step-kept-as-written")
+    }
+
+    @Test
+    fun anItemInTheWrongPlaceIsSentWhereSheSays() {
+        val id = runBlocking { graph.db.entries().insert(Entry(kind = "note", title = "Trocar o pneu", body = "Do carro, essa semana.", createdAt = now, updatedAt = now)) }
+        apiThatAnswers("""{"reply":"Pronto, virou tarefa.","create":[{"kind":"task","title":"Trocar o pneu do carro","steps":["ver o preço","levar na borracharia"]}]}""")
+        val nav = Nav().apply { go(com.villamediana.novelo.ui.Screen.Entry(id)) }
+        // The page, and the main screen once she is sent there.
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { if (nav.top is com.villamediana.novelo.ui.Screen.Entry) EntryScreen(nav, id) else HomeScreen(nav, talkAbout = null, onTalkHandled = {}) } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Trocar o pneu").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Mais").performClick()
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("menu-redo").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("menu-redo").performClick()
+        compose.waitUntil(3_000) { compose.onAllNodesWithTag("redo-task").fetchSemanticsNodes().isNotEmpty() }
+        // Where it is now says so and can't be picked.
+        compose.onNodeWithText("agora").assertExists()
+        compose.mainClock.advanceTimeBy(500)
+        shot("98-redo-sheet")
+        compose.onNodeWithTag("redo-task").performClick()
+        // She goes to the main screen, where it goes through the line; the note becomes the task.
+        assertEquals(com.villamediana.novelo.ui.Screen.Home, nav.top)
+        val a = runBlocking { withTimeout(20_000) { graph.mind.told.first { it is MindState.Answer || it is MindState.Problem } } }
+        assertTrue("$a", a is MindState.Answer)
+        runBlocking {
+            assertNull(graph.db.entries().get(id))
+            val task = graph.db.entries().all().single { it.title == "Trocar o pneu do carro" }
+            assertEquals(com.villamediana.novelo.data.Kind.TASK, task.kindEnum)
+        }
+        // Just made: its card has the same "Mudar o tipo", one touch away.
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Trocar o pneu do carro").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Mudar o tipo").assertExists()
+        shot("98b-redo-answer")
+    }
+
+    @Test
+    fun aQuestionIsAnsweredInLinesWithItsTasksToTickRightThere() {
+        val ids = seed()
+        val more = runBlocking { graph.db.entries().insert(Entry(kind = "task", title = "Arrumar o armário", status = "todo", steps = Steps.write(listOf(Step("separar roupas"), Step("doar o que não serve"))), createdAt = now - day, updatedAt = now)) }
+        apiThatAnswers(
+            """{"reply":"Eu começaria por estas, que estão mais perto do prazo.\n\n- O IPVA vence hoje\n- O armário dá pra fazer em partes\n\nO resto pode esperar a semana.","show":[${ids["pay"]},$more]}""",
+        )
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { HomeScreen(Nav(), talkAbout = null, onTalkHandled = {}) } }
+        graph.mind.write("quais tarefas você acha que seria bom eu fazer pra não ficar pra trás?")
+        val answer = runBlocking { withTimeout(20_000) { graph.mind.told.first { it is MindState.Answer || it is MindState.Problem } } }
+        assertTrue("$answer", answer is MindState.Answer)
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("answer-list").fetchSemanticsNodes().isNotEmpty() }
+        // The words in lines (not one block), the tasks a list: no cards of where the answer came from.
+        compose.onNodeWithText("O IPVA vence hoje").assertExists()
+        compose.onNodeWithText("O resto pode esperar a semana.").assertExists()
+        compose.onNodeWithText("Nova tarefa").assertDoesNotExist()
+        shot("02b-home-answer-list")
+        // A step ticked there is ticked in the task itself; the circle ticks the task.
+        compose.onNodeWithTag("answer-step-$more-1").performScrollTo().performClick()
+        compose.waitUntil(5_000) { runBlocking { Steps.read(graph.db.entries().get(more)!!.steps)[1].done } }
+        compose.onNodeWithTag("answer-task-${ids["pay"]}").performScrollTo()
+        compose.onNodeWithTag("answer-task-${ids["pay"]}").onChildren().onFirst().performClick()
+        compose.waitUntil(5_000) { runBlocking { graph.db.entries().get(ids["pay"]!!)!!.statusEnum == com.villamediana.novelo.data.Status.DONE } }
+        shot("02c-home-answer-ticked")
     }
 
     @Test

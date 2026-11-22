@@ -133,6 +133,12 @@ data class Capture(
     val fileName: String? = null,
     val fileMime: String? = null,
     @ColumnInfo(defaultValue = "0") val fileSize: Long = 0,
+    /**
+     * "Mudar o tipo" (1.82): this capture organizes again the entry [redoOf] — which the model put in the wrong
+     * place — as [redoAs] ("task", "note", "diary", "med"); the new item takes its place.
+     */
+    val redoOf: Long? = null,
+    val redoAs: String? = null,
 ) {
     companion object {
         const val RECORDED = "recorded"

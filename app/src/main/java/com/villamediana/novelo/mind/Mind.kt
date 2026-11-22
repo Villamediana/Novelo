@@ -10,6 +10,7 @@ import com.villamediana.novelo.data.Kind
 import com.villamediana.novelo.data.Outcome
 import com.villamediana.novelo.data.Status
 import com.villamediana.novelo.data.Vector
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +83,8 @@ data class Waiting(
     val need: Need? = null,
     /** How long a recording is: what tells one from another while its words aren't known yet. */
     val durationMs: Long = 0,
+    /** Every capture this row stands for: photos sent alone that go together are one row ("9 fotos"), not one each. */
+    val ids: List<Long> = listOf(id),
 ) {
     enum class Kind { VOICE, TEXT, PHOTO, FILE }
 
@@ -183,6 +186,8 @@ class Mind(
     private val near: Nearby = Nearby.NONE,
     /** How long an answer stays on the screen by itself (see [reading]). */
     private val answerFor: Long = ANSWER_MS,
+    /** The app's language ("Português"): what the model writes in when she says nothing (photos, files). */
+    private val lang: () -> String = { com.villamediana.novelo.settings.Lang.current.label },
     /** A microphone left open closes by itself after this long without her voice… */
     private val quietFor: Long = QUIET_MS,
     /** …or after this long in all. */
@@ -300,6 +305,7 @@ class Mind(
             }
         }
         scope.launch { refreshPending() }
+        scope.launch { bringBackAnswer() }
     }
 
     // ------------------------------------------------------------------ the button
@@ -469,15 +475,43 @@ class Mind(
         show(a)
     }
 
+    /** The last thing written and when: the same words again right after are a second tap, not a second thing. */
+    private var lastWritten: Pair<String, Long>? = null
+
     /** Something written instead of said: it is already text, so it goes straight to organizing. */
     fun write(text: String) {
         val said = text.trim()
         if (said.isEmpty()) return
+        val at = clock()
+        synchronized(this) {
+            val last = lastWritten
+            if (last != null && last.first == said && at - last.second in 0 until SAME_WRITE_MS) return
+            lastWritten = said to at
+        }
         begin()
         scope.launch {
             try {
                 val id = db.captures().insert(Capture(createdAt = clock(), source = Capture.TEXT, transcript = said, state = Capture.RECORDED))
                 attach(id)
+                enqueue(id)
+            } finally {
+                end()
+            }
+        }
+    }
+
+    /**
+     * "Mudar o tipo": the model put [entryId] in the wrong place; she chose [kind] ("task", "note", "diary", "med").
+     * It goes through the line like something written: the model organizes that item again, there, and the new
+     * one takes its place (its photos, files and what she said go with it). Until then the old one stays.
+     */
+    fun reclassify(entryId: Long, kind: String) {
+        if (kind !in REDO_KINDS) return
+        begin()
+        scope.launch {
+            try {
+                val e = db.entries().get(entryId) ?: return@launch
+                val id = db.captures().insert(Capture(createdAt = clock(), source = Capture.TEXT, transcript = Brain.redoText(e, zone()), state = Capture.RECORDED, redoOf = entryId, redoAs = kind))
                 enqueue(id)
             } finally {
                 end()
@@ -697,23 +731,52 @@ class Mind(
     }
 
     fun dismiss() {
+        // Closed by hand: it doesn't come back when the app opens again.
+        (_state.value as? MindState.Answer)?.let { a -> runCatching { closedFile.writeText(a.captureId.toString()) } }
         if (_state.value is MindState.Answer || _state.value is MindState.Problem) {
             _state.value = MindState.Idle
             _told.compareAndSet(_told.value.takeIf { it is MindState.Answer || (it is MindState.Problem && it.captureId == null) } ?: return, MindState.Idle)
         }
     }
 
-    /** She is reading the answer (a touch on it): its time on the screen starts again. */
+    /** She is reading what is there (a touch on it): a word that goes by itself starts its time again. */
     fun reading() {
         _state.value.takeIf(::passing)?.let(::fade)
     }
 
-    /** What is only there to be read: an answer, or a word that asks nothing of her (nothing to try again or set up). */
-    private fun passing(s: MindState) = s is MindState.Answer || (s is MindState.Problem && s.captureId == null && s.need == null)
+    /**
+     * What goes by itself: only a word that asks nothing of her (nothing to try again or set up). An answer stays
+     * until she closes it or says the next thing (1.82: 30 s was too little, and coming back to a clean screen
+     * after a moment out of the app was strange).
+     */
+    private fun passing(s: MindState) = s is MindState.Problem && s.captureId == null && s.need == null
+
+    /** The answer she closed by hand (its capture id): not brought back on opening. */
+    private val closedFile: File get() = File(dir, ".answer-closed")
+
+    /**
+     * On opening (the app was closed): the last answer comes back, if it is today's and she hadn't closed it —
+     * what was on the screen is still there.
+     */
+    private suspend fun bringBackAnswer() {
+        val last = runCatching { db.captures().lastDone(-1) }.getOrNull() ?: return
+        if (runCatching { closedFile.readText().trim().toLong() }.getOrNull() == last.id) return
+        val z = zone()
+        if (DayDiary.bounds(clock(), z) != DayDiary.bounds(last.createdAt, z)) return
+        fun longs(text: String) = runCatching { ids.decodeFromString(ListSerializer(Long.serializer()), text) }.getOrDefault(emptyList())
+        val outcomes = runCatching { ids.decodeFromString(ListSerializer(Outcome.serializer()), last.outcomes) }.getOrDefault(emptyList())
+        val shown = longs(last.shown)
+        if (last.reply.isNullOrBlank() && outcomes.none { it.action != Outcome.DELETED } && shown.isEmpty()) return
+        val answer = MindState.Answer(
+            last.id, if (last.source == Capture.FILE || last.redoOf != null) "" else last.transcript.orEmpty(), last.reply.orEmpty(), outcomes, shown,
+            photo = last.source == "photo", typed = last.source == Capture.TEXT, photos = longs(last.shownPhotos),
+        )
+        _state.compareAndSet(MindState.Idle, answer)
+    }
 
     @Volatile private var fading: Job? = null
 
-    /** [s] leaves the screen by itself after [answerFor], unless something else took its place: an app opened later starts clean. */
+    /** [s] (a word that asks nothing of her) leaves the screen by itself after [answerFor], unless something else took its place. */
     private fun fade(s: MindState) {
         fading?.cancel()
         fading = scope.launch {
@@ -766,6 +829,30 @@ class Mind(
             }
             val still = where != Waiting.Where.GOING && where != Waiting.Where.IN_LINE
             Waiting(c.id, kind, (if (kind == Waiting.Kind.FILE) c.fileName else c.transcript ?: c.heard).orEmpty(), where, c.error.takeIf { still }, needs[c.id].takeIf { still }, c.durationMs)
+        }.let(::grouped)
+    }
+
+    /**
+     * Photos sent alone go through together ([together]: one look, one think): in the line they are one row
+     * too ("9 fotos" while the photos are looked at), not a row each under it. Those going or waiting their turn
+     * are one; those waiting for the network, another. One that stopped or couldn't go keeps its own row (it
+     * asks for her hand).
+     */
+    private fun grouped(rows: List<Waiting>): List<Waiting> {
+        fun key(w: Waiting): String? = when {
+            w.kind != Waiting.Kind.PHOTO -> null
+            w.where == Waiting.Where.GOING || w.where == Waiting.Where.IN_LINE -> "go"
+            w.where == Waiting.Where.LATER -> "later"
+            else -> null
+        }
+        val groups = rows.filter { key(it) != null }.groupBy { key(it)!! }.filterValues { it.size > 1 }
+        if (groups.isEmpty()) return rows
+        val placed = HashSet<String>()
+        return rows.mapNotNull { w ->
+            val k = key(w)
+            val group = k?.let(groups::get) ?: return@mapNotNull w
+            if (!placed.add(k)) return@mapNotNull null
+            (group.firstOrNull { it.where == Waiting.Where.GOING } ?: group.first()).copy(ids = group.map { it.id })
         }
     }
 
@@ -788,6 +875,10 @@ class Mind(
         // stop); one that never ends is an app that closed or fell in the middle.
         c = c.copy(tries = c.tries + 1).also { db.captures().update(it) }
         try {
+            if (c.redoOf != null) {
+                redo(c, ::say) { c = it }
+                return
+            }
             if (group.size > 1) {
                 photosTogether(c, group, ::say) { c = it }
                 return
@@ -868,7 +959,15 @@ class Mind(
             // The numbers the model gave each photo and file are theirs, in the order it saw them.
             val filesSent = if (file) listOf(c) else sentFiles
             // A time from now counts from when she said or wrote it (a photo's date is when it was taken, not said).
-            val result = keeper.apply(plan, id, sentPhotos = sent.take(MAX_SENT_SEEN).map { it.id }, sentFiles = filesSent.map { it.id }, photo = if (photo) id else null, saidAt = c.createdAt.takeIf { !photo && !file })
+            // Written in and marked done at once: a stop or a fall after this never writes it in twice.
+            val result = db.withTransaction {
+                keeper.apply(
+                    plan, id, sentPhotos = sent.take(MAX_SENT_SEEN).map { it.id }, sentFiles = filesSent.map { it.id }, photo = if (photo) id else null,
+                    saidAt = c.createdAt.takeIf { !photo && !file },
+                    // A photo's diary is the day it was taken.
+                    diaryAt = c.createdAt.takeIf { photo },
+                ).also { r -> c = c.copy(state = Capture.DONE, tries = 0, error = null, reply = plan.reply, outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), r.outcomes)).also { db.captures().update(it) } }
+            }
             // A photo is the day's too: it shows in the day's diary (begun now when there is none).
             if (photo) diaryFor(c.createdAt)
             if (sent.isNotEmpty()) sent.map { it.createdAt }.distinctBy { DayDiary.bounds(it, zone()).first }.forEach { diaryFor(it) }
@@ -899,11 +998,15 @@ class Mind(
             // A file sent alone: nothing was said (its name isn't words of hers).
             say(MindState.Answer(id, if (file) "" else said, plan.reply, result.outcomes, shown, photo, typed, shownPhotos, meds = result.meds, shownMeds = shownMeds))
         } catch (e: NotReady) {
+            // Already written in (what failed came after): it stays done, never to be written in again.
+            if (c.state == Capture.DONE) return
             db.captures().update(c.copy(state = if (c.transcript == null) Capture.RECORDED else Capture.FAILED, error = e.message, tries = 0))
             say(MindState.Problem(id, e.what, e.message ?: "", c.transcript ?: c.heard))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            // Already written in (what failed came after): it stays done, never to be written in again.
+            if (c.state == Capture.DONE) return
             // Anything at all (an error of the model on the phone too) ends here, on the screen:
             // the progress never stays up with nothing going on behind it.
             val msg = when (e) {
@@ -992,7 +1095,24 @@ class Mind(
         // The run's answer is the newest one's: the one the next turn of the conversation looks back at.
         val owner = pics.maxBy { it.id }
         val plan = think(owner, "", photo = true, sent = pics, together = true)
-        val result = keeper.apply(plan, owner.id, sentPhotos = pics.map { it.id })
+        // Written in and every photo marked done at once (each with what it went to; the newest, the whole
+        // answer): a stop or a fall after this never writes it in twice. A diary is the day they were taken.
+        val result = db.withTransaction {
+            keeper.apply(plan, owner.id, sentPhotos = pics.map { it.id }, diaryAt = pics.maxOf { it.createdAt }).also { r ->
+                for (p in pics) {
+                    val now = db.captures().get(p.id) ?: continue
+                    val whole = p.id == owner.id
+                    val outcomes = if (whole) r.outcomes else r.outcomes.filter { it.holdsPhoto(p.id) }
+                    mine(
+                        now.copy(
+                            state = Capture.DONE, tries = 0, error = null,
+                            reply = if (whole) plan.reply else now.reply,
+                            outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), outcomes),
+                        ).also { db.captures().update(it) },
+                    )
+                }
+            }
+        }
         // Each photo is its day's too: it shows in that day's diary (begun now when there is none).
         pics.map { it.createdAt }.distinctBy { DayDiary.bounds(it, zone()).first }.forEach { diaryFor(it) }
         runCatching { reminders.sync(result.touched) }
@@ -1001,24 +1121,76 @@ class Mind(
         val shown = plan.show.distinct().filter { db.entries().get(it) != null }
         val shownPhotos = plan.showPhotos.distinct().filter { p -> p !in mineIds && db.captures().get(p)?.let { it.source == "photo" && it.imagePath != null } == true }
         val shownMeds = plan.showMeds.distinct().filter { it !in result.meds && db.meds().get(it) != null }
-        for (p in pics) {
-            val now = db.captures().get(p.id) ?: continue
-            val whole = p.id == owner.id
-            // Each photo keeps what it went to (what it made, for the gallery and the item); the newest, the whole answer.
-            val outcomes = if (whole) result.outcomes else result.outcomes.filter { it.holdsPhoto(p.id) }
+        // The newest keeps what the answer showed too (the next turn of the conversation looks back at it).
+        db.captures().get(owner.id)?.let { now ->
             mine(
                 now.copy(
-                    state = Capture.DONE,
-                    tries = 0,
-                    error = null,
-                    reply = if (whole) plan.reply else now.reply,
-                    outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), outcomes),
-                    shown = if (whole) ids.encodeToString(ListSerializer(Long.serializer()), shown) else now.shown,
-                    shownPhotos = if (whole) ids.encodeToString(ListSerializer(Long.serializer()), shownPhotos) else now.shownPhotos,
+                    shown = ids.encodeToString(ListSerializer(Long.serializer()), shown),
+                    shownPhotos = ids.encodeToString(ListSerializer(Long.serializer()), shownPhotos),
                 ).also { db.captures().update(it) },
             )
         }
         say(MindState.Answer(id, "", plan.reply, result.outcomes, shown, photo = true, photos = shownPhotos, meds = result.meds, shownMeds = shownMeds))
+    }
+
+    /** The model made nothing where she chose: the item stays as it was (the transaction is undone). */
+    private class NotMoved : Exception()
+
+    /**
+     * "Mudar o tipo" ([first] is the capture made by [reclassify]): the model organizes the item again where she
+     * chose — whatever kind it writes, what it makes goes there — and, in one transaction, the new item takes the
+     * old one's place: the photos and files that lived in it, and what she said back then, are the new one's;
+     * the old one goes. Nothing made there: nothing changes, and she is told.
+     */
+    private suspend fun redo(first: Capture, say: (MindState) -> Unit, keep: (Capture) -> Unit) {
+        var c = first
+        val id = c.id
+        val kind = c.redoAs ?: return
+        val was = db.entries().get(c.redoOf!!)
+        if (was == null) {
+            // Gone meanwhile (deleted by hand): nothing left to move.
+            db.captures().delete(id)
+            say(MindState.Problem(null, null, t(R.string.redo_gone)))
+            return
+        }
+        val said = c.transcript.orEmpty()
+        c = c.copy(state = Capture.THINKING, error = null).also { db.captures().update(it); keep(it) }
+        say(MindState.Working(id, Stage.THINKING, said, typed = true))
+        if (thinking.needsNet() && !online()) throw Offline()
+        val then = was.captureId?.let { db.captures().get(it) }?.takeIf { it.source != Capture.FILE }?.transcript
+        var plan = think(c, said, photo = false, typed = true, redo = Redo(kind, was, then))
+        if (kind != MED) plan = plan.copy(create = plan.create.map { it.copy(kind = kind) })
+        val result = try {
+            db.withTransaction {
+                val r = keeper.apply(plan, id, diaryAt = was.createdAt)
+                val home = r.outcomes.firstOrNull { o -> o.action != Outcome.DELETED && o.entryId != was.id && db.entries().get(o.entryId)?.kindEnum?.key == kind }?.entryId
+                if (if (kind == MED) r.meds.isEmpty() else home == null) throw NotMoved()
+                if (home != null) rehome(was, home)
+                db.entries().delete(was.id)
+                db.graph().pruneTopics()
+                val outcomes = r.outcomes + Outcome(was.id, Outcome.DELETED)
+                c = c.copy(state = Capture.DONE, tries = 0, error = null, reply = plan.reply, outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), outcomes)).also { db.captures().update(it); keep(it) }
+                r
+            }
+        } catch (_: NotMoved) {
+            db.captures().get(id)?.let { db.captures().delete(it.id) }
+            say(MindState.Problem(null, null, t(R.string.redo_failed)))
+            return
+        }
+        runCatching { reminders.sync(result.touched + was.id) }
+        if (result.medsChanged) runCatching { reminders.syncMeds() }
+        say(MindState.Answer(id, "", plan.reply, result.outcomes, emptyList(), photo = false, typed = true, meds = result.meds))
+    }
+
+    /** The photos and files that lived in [was] (the outcomes that gave them to it) and what she said: [home]'s now. */
+    private suspend fun rehome(was: Entry, home: Long) {
+        for (c in db.backup().captures()) {
+            val list = runCatching { ids.decodeFromString(ListSerializer(Outcome.serializer()), c.outcomes) }.getOrNull() ?: continue
+            if (list.none { it.entryId == was.id }) continue
+            db.captures().update(c.copy(outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), list.map { if (it.entryId == was.id) it.copy(entryId = home) else it })))
+        }
+        val e = db.entries().get(home) ?: return
+        if (was.captureId != null && e.captureId != was.captureId) db.entries().update(e.copy(captureId = was.captureId))
     }
 
     /** What a photo shows, said by Omni on the phone; null when it can't say. */
@@ -1059,10 +1231,12 @@ class Mind(
         shows: String? = null,
         /** Photos sent alone, together ([sent]): nothing said, each one goes where it belongs. */
         together: Boolean = false,
+        /** "Mudar o tipo": that item organized again where she chose (and out of the context: it is leaving). */
+        redo: Redo? = null,
     ): Plan {
         val now = clock()
         val z = zone()
-        val all = db.entries().all()
+        val all = db.entries().all().filter { it.id != redo?.was?.id }
         val topics = db.graph().allTopics()
         val ties = db.graph().allTies()
         val links = db.graph().allLinks()
@@ -1071,7 +1245,7 @@ class Mind(
         val live = all.filterNot { it.kindEnum == Kind.TASK && it.statusEnum == Status.DONE }
         // Everything (the tasks done too) only if the model asks to look something up.
         val recall by lazy { Recall(all, topics, ties, links) }
-        val open = db.entries().openTasks()
+        val open = db.entries().openTasks().filter { it.id != redo?.was?.id }
         val focus = c.focusEntryId?.let { db.entries().get(it) }
         // What her words find, and what is near them by meaning (another word for the same thing, another language).
         val liveById = live.associateBy { it.id }
@@ -1099,7 +1273,7 @@ class Mind(
         // Her medicines, with today's times taken: what "já dei o remédio do Cooper" is about.
         val meds = db.meds().all()
         val takenToday = if (meds.isEmpty()) emptyList() else db.meds().allTaken()
-        val first = Brain.context(heard, now, z, open, hits, focus, recent, photo = photo, typed = typed, diary = diary, photos = photoHits, takenAt = taken, before = before, sent = sentPhotos, files = files, fileAlone = fileAlone, seen = shows, categories = categories, meds = meds, taken = takenToday, together = together)
+        val first = Brain.context(heard, now, z, open, hits, focus, recent, photo = photo, typed = typed, diary = diary, photos = photoHits, takenAt = taken, before = before, sent = sentPhotos, files = files, fileAlone = fileAlone, seen = shows, categories = categories, meds = meds, taken = takenToday, together = together, lang = lang(), redo = redo)
         var plan = Brain.parse(thinking.answer(Brain.SYSTEM, first)) ?: throw IllegalStateException(t(R.string.bad_format))
         var found = emptyList<Entry>()
         var foundPhotos = emptyList<Photo>()
@@ -1118,7 +1292,7 @@ class Mind(
             foundPhotos = (foundPhotos + (if (plan.search.isEmpty()) emptyList() else Fuse.rrf(pictures().search(asked, MAX_PHOTO_HITS), nearPhotos(asked, MAX_PHOTO_HITS)).take(MAX_PHOTO_HITS)) +
                 (if (days == null) emptyList() else pictures().during(days, MAX_PHOTO_HITS))).distinctBy { it.id }
             looked += Brain.looked(plan)
-            val next = Brain.context(heard, now, z, open, found, focus, recent, looked = looked.joinToString(" · "), photo = photo, typed = typed, diary = diary, photos = foundPhotos, takenAt = taken, before = before, sent = sentPhotos, files = files, fileAlone = fileAlone, seen = shows, categories = categories, meds = meds, taken = takenToday, together = together)
+            val next = Brain.context(heard, now, z, open, found, focus, recent, looked = looked.joinToString(" · "), photo = photo, typed = typed, diary = diary, photos = foundPhotos, takenAt = taken, before = before, sent = sentPhotos, files = files, fileAlone = fileAlone, seen = shows, categories = categories, meds = meds, taken = takenToday, together = together, lang = lang(), redo = redo)
             plan = Brain.parse(thinking.answer(Brain.SYSTEM, next))
                 ?: plan.copy(search = emptyList(), period = null, reply = plan.reply.ifBlank { NOTHING_FOUND })
         }
@@ -1134,7 +1308,8 @@ class Mind(
         val items = runCatching { ids.decodeFromString(ListSerializer(Outcome.serializer()), last.outcomes) }.getOrDefault(emptyList())
             .filter { it.action != Outcome.DELETED }
             .mapNotNull { o -> byId[o.entryId]?.let { it to WHAT[o.action].orEmpty().ifEmpty { "mudou" } } }
-        return Before(last.createdAt, last.transcript.orEmpty(), last.reply.orEmpty(), photo = last.source == "photo", items = items, file = last.fileName?.takeIf { last.source == Capture.FILE })
+        val shown = runCatching { ids.decodeFromString(ListSerializer(Long.serializer()), last.shown) }.getOrDefault(emptyList()).mapNotNull(byId::get)
+        return Before(last.createdAt, last.transcript.orEmpty(), last.reply.orEmpty(), photo = last.source == "photo", items = items, file = last.fileName?.takeIf { last.source == Capture.FILE }, shown = shown)
     }
 
     /** The diary of the day [at] falls in, made (named by the date, nothing written yet) when the day has none. */
@@ -1167,8 +1342,12 @@ class Mind(
         /** Shorter than this is a slip of the finger, not a thought. */
         const val MIN_MS = 700L
 
-        /** An answer read (or left there) goes after this long; a touch on it starts it again. */
+        /** A word that asks nothing of her goes after this long (an answer stays); a touch on it starts it again. */
         const val ANSWER_MS = 30_000L
+
+        /** Where "Mudar o tipo" can send an item. */
+        const val MED = "med"
+        val REDO_KINDS = setOf("task", "note", "diary", MED)
 
         /** Without her voice this long, the microphone closes by itself… */
         const val QUIET_MS = 2 * 60_000L
@@ -1193,6 +1372,9 @@ class Mind(
 
         /** Runs that never ended (the app fell in the middle) before it waits for a hand. */
         const val MAX_TRIES = 3
+
+        /** The same words written again within this long: a second tap on send, not a second thing. */
+        const val SAME_WRITE_MS = 10_000L
 
         /** How many times the model may ask to look something up for one thing said. */
         const val MAX_LOOKUPS = 2

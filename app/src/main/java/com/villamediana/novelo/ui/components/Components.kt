@@ -397,6 +397,8 @@ fun EntryCard(
     dated: Boolean = false,
     /** A task's category, quiet, at the start of the line under it. */
     showCategory: Boolean = false,
+    /** Something small at the end (on the main screen's answer: "Mudar o tipo"). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val kind = entry.kindEnum
     val done = entry.statusEnum == Status.DONE
@@ -465,6 +467,7 @@ fun EntryCard(
                 }
             }
         }
+        trailing?.invoke()
     }
 }
 

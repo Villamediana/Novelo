@@ -104,7 +104,6 @@
     <string name="steps_count">Etapas · %1$d/%2$d</string>
     <string name="step_remove">Tirar etapa</string>
     <string name="step_new">Nova etapa</string>
-    <string name="step_add">Pôr etapa</string>
     <string name="due">Prazo</string>
     <string name="reminder">Lembrete</string>
     <string name="checkin_will_ask">O Novelo vai perguntar como está %1$s.</string>
@@ -395,7 +394,6 @@
     <string name="repeat_month">Todo mês</string>
     <string name="reminder_day">Dia</string>
     <string name="reminder_time">Hora</string>
-    <string name="reminder_save">Salvar</string>
     <string name="reminder_remove">Tirar lembrete</string>
     <string name="step_edit">Escrever de novo</string>
     <!-- Quem ouve (1.55) -->
@@ -577,4 +575,10 @@
     <string name="web_linked_hint">O Novelo está aberto em %1$s. Pode escrever lá.</string>
     <!-- Uma vez pulada de uma tarefa que se repete (1.81; o deslize está pausado desde a 1.81.1): a página da tarefa diz e um toque traz de volta. -->
     <string name="time_skipped">pulado</string>
+    <string name="redo">Mudar o tipo</string>
+    <string name="redo_title">Isso devia ser…</string>
+    <string name="redo_line">O Novelo organiza de novo, ali. O que estava aqui vai junto.</string>
+    <string name="redo_now">agora</string>
+    <string name="redo_failed">Não consegui mudar o tipo. Ficou como estava.</string>
+    <string name="redo_gone">Esse item não existe mais.</string>
 </resources>

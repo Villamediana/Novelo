@@ -49,6 +49,65 @@ Se a API recusa o pedido (400/415/422), `Thinking` tenta de novo sem a imagem e 
 `response_format`. Lembrete que venceu com o celular desligado toca quando ele liga; tarefa feita
 perde o lembrete.
 
+## Salvar sozinho, nada em dobro, respostas pra marcar e mudar o tipo (1.82.0, 2026-11-22)
+
+Pedido do Miguel: salvar e editar sozinho em todo o app (sem botão de salvar nem aviso de "salvo"), uns bugs
+(diário duplicado em português e espanhol, tarefas duplicadas, cursor indo pro fim, 9 linhas de fotos na fila)
+e respostas da Home melhores (separadas, com as tarefas pra marcar ali e o "organiza meu dia" indo pro Hoje).
+
+- **Salvar sozinho.** Etapa nova: a primeira pausa (600 ms) já cria a etapa, as seguintes reescrevem a mesma;
+  Enter fecha e começa a próxima; esvaziada, some; sair do campo ou da página guarda na hora (o `✓` saiu). Etapa
+  reescrita salva enquanto escreve. Os gravados da página da tarefa vão no escopo do app (`graph.scope`): sair
+  não cancela o que acabou de ser escrito. **Lembrete** (`ReminderSheet`): cada mudança vale na hora (o "Salvar"
+  saiu); abrir a folha numa tarefa sem lembrete à frente já põe o sugerido ("Tirar lembrete" tira). **Categoria**:
+  nome novo e renomear valem no Enter, ao sair do campo ou ao fechar a folha — nunca letra a letra (meio nome
+  podia juntar com outra categoria pra sempre). **Remédio**: a pessoa nova vale também ao sair do campo.
+- **Cursor onde o dedo tocou**: tocar no texto de uma etapa abre a edição com o cursor no ponto tocado
+  (`TextLayoutResult.getOffsetForPosition`), não no fim; a linha da etapa é chaveada só pela posição, pra
+  continuar a mesma enquanto o texto muda.
+- **Nada em dobro.** O `Keeper` junta criações iguais da mesma resposta (mesmas palavras, etapas somadas) e uma
+  tarefa nova igual a uma aberta (`twinOf`: mesmas palavras, não se repete, sem outro dia/lembrete à frente) é
+  aquela, contada de novo (etapas que faltam, texto novo, o dia/lembrete que ela não tinha); outro dia ou outra
+  hora é outra tarefa. O `Mind` grava o plano e marca a captura `done` **na mesma transação** (uma parada ou queda
+  logo depois nunca grava de novo ao tentar outra vez; o que falha depois não tira o `done`). As mesmas palavras
+  escritas de novo em 10 s são um segundo toque, não outra coisa (`SAME_WRITE_MS`); a folha de escrever manda uma
+  vez só e não traz o rascunho de volta; o `+` da biblioteca não cria duas.
+- **Diário do dia da foto, na língua do app.** Fotos mandadas sozinhas: um diário que o modelo escreva delas vai
+  pro diário do dia em que foram tiradas (`Keeper.apply(diaryAt)`), não pra hoje — antes ficava um "hoje" (no
+  idioma que o modelo escolhia) ao lado do do dia da foto (com a data em português). O contexto começa com
+  `IDIOMA DO APP: …` e o prompt manda escrever no idioma dela e, quando ela não diz nada, no do app; e com só
+  fotos, o diário não é criado nem muda.
+- **A fila**: fotos que vão juntas são uma linha só ("9 fotos", `Waiting.ids`); descartar ou reenviar a linha vale
+  pra todas.
+- **Respostas.** O prompt pede a `reply` separada (parágrafos curtos, uma coisa por linha com "- ") e `show` só
+  quando os itens são a resposta (ela pede pra ver, listar, o que fazer) — não como fonte. Na Home
+  (`ui/home/Answer.kt`): uma frase curta continua grande no meio; mais que isso, parágrafos e tópicos
+  (`Reply.blocks`), e os itens de `show` numa lista pra marcar ali mesmo — o círculo marca a tarefa (a que se repete,
+  a vez de agora), as etapas aparecem embaixo, cada uma com o seu; tocar no nome abre. Tarefa mudada que também
+  está na lista fica só na lista. Resposta com lista ou longa fica 3× mais na tela. **Organizar o dia** ("cria uma
+  aí pra eu me organizar"): o modelo põe `due` de hoje nas tarefas e mostra; `ANTES DISSO` agora traz o que a última
+  resposta mostrou (`mostrado: #id`), pra "essas" ter a que se referir.
+- **A resposta fica** (pedido do Miguel: 30 s era pouco, e voltar ao app com a tela limpa era estranho): resposta
+  não some mais sozinha — fica até o × ou até a próxima coisa dita; só um aviso que não pede nada some em 30 s. Com
+  o app fechado e aberto de novo, a última resposta volta (`bringBackAnswer`: a de hoje, se ela não fechou; a
+  fechada fica em `captures/.answer-closed`).
+- **Mudar o tipo** (pedido do Miguel): no ⋮ do item e no ↻ do cartão do que acabou de ser criado, "Isso devia
+  ser…" Tarefa · Nota · Diário · Remédio. `Mind.reclassify` faz uma captura de texto com o item escrito
+  (`Brain.redoText`: título, texto, etapas, prazo, lembrete) e `captures.redoOf`/`redoAs` (banco v19, AutoMigration;
+  o `SCHEMA` do Web também); o contexto diz `ELA ESCOLHEU ONDE ISTO VAI: …`, traz o que ela disse na hora e tira o
+  item velho das listas. O que o modelo cria vai pro tipo escolhido seja qual for o `kind` que ele escreva; numa
+  transação, o novo toma o lugar do velho (`rehome`: as fotos e arquivos que eram dele e "O que você disse") e o
+  velho sai. Nada feito lá: nada muda e ela é avisada (`redo_failed`). Ela vai pra tela principal e vê passar na fila.
+- **Etapas melhores**: o prompt pede etapas pra toda tarefa que não se faz numa ação só, os passos óbvios quando
+  ela não disse (sem inventar nomes, datas, lugares), e `add_steps` pra tarefa de vários passos que ainda não tem.
+- **Novelo Web**: o mesmo prompt (`prompt.js`), contexto (`brain.js`), `keeper.js` (juntar, gêmea, `diaryAt`) e
+  `mind.js` (`shown` no antes, idioma); a resposta da página em parágrafos e tópicos. `WebParityTest` cobre o
+  contexto novo e três casos do `Keeper`.
+- Testes: `KeeperAndMindTest` (diário do dia da foto, fotos numa linha, mesmo texto duas vezes, tarefa dita de
+  novo, "essas" e o Hoje, a resposta que fica e volta, mudar o tipo e o que não mudou), `ReplyTest`, `ScreensTest`
+  (`aStepIsKeptAsItIsWritten…`, `aQuestionIsAnsweredInLines…`, `anItemInTheWrongPlace…`; prints `02b`, `02c`, `97`,
+  `98`, `98b`), os de lembrete sem "Salvar"; `WebParityTest` com o contexto de "mudar o tipo".
+
 ## Deslizar nas tarefas (1.81.0, 2026-11-20) — pausado na 1.81.1
 
 **Pausado na 1.81.1 (2026-11-20)**, a pedido do Miguel: o deslize na linha brigava com o deslize das abas e era

@@ -53,9 +53,10 @@ import java.time.format.TextStyle
 
 /**
  * The reminder, set by hand: the day and the hour, and whether it comes back — not, every day, on
- * days of the week (tapped), or every month. [onSave] gets the first time and the rule (null: once);
- * [onRemove] takes it off. A reminder put for the first time rings as an alarm or not as Ajustes ›
- * Alarme says ([alarmByDefault]); one already there, as it was.
+ * days of the week (tapped), or every month. Kept as it is set, no button: [onSave] gets the first time
+ * and the rule (null: once) at each change — and on opening, for a task with none ahead (opening it is
+ * putting one; "Tirar lembrete" takes it off, [onRemove]). A reminder put for the first time rings as an
+ * alarm or not as Ajustes › Alarme says ([alarmByDefault]); one already there, as it was.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -147,26 +148,27 @@ internal fun ReminderSheet(
             // What it will be, in words.
             val first = date.atTime(times.first()).atZone(zone).toInstant().toEpochMilli()
             val made = Repeat.from(every, days.toList(), first, zone, times.map(::hhmm))
+            // Kept at once, as it is now — only when it isn't already so (the page follows what was kept).
+            val current by androidx.compose.runtime.rememberUpdatedState(e)
+            val save by androidx.compose.runtime.rememberUpdatedState(onSave)
+            androidx.compose.runtime.LaunchedEffect(first, Repeat.write(made), alarm) {
+                // A day picked that the rule doesn't have (a Tuesday for Mon/Wed, a time already gone): its next time.
+                val now = System.currentTimeMillis()
+                val at = made?.next(maxOf(first, now) - 1, zone) ?: first
+                val c = current
+                if (at != c.remindAt || Repeat.write(made) != c.repeat || alarm != c.alarm) save(at, made, alarm)
+            }
             Spacer(Modifier.height(14.dp))
             Text(made?.describe() ?: Dates.dayTime(first, zone), style = MaterialTheme.typography.bodyMedium, color = NoveloColors.Text)
             Spacer(Modifier.height(12.dp))
             com.villamediana.novelo.ui.components.AlarmToggle(alarm, { alarm = it })
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                if (e.remindAt != null) {
-                    Box(Modifier.clip(CircleShape).clickable(onClick = onRemove).padding(horizontal = 14.dp, vertical = 12.dp)) {
+            // Nothing to save: it is kept as it is set. Only taking it off is a button.
+            if (e.remindAt != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Box(Modifier.clip(CircleShape).clickable(onClick = onRemove).padding(horizontal = 14.dp, vertical = 12.dp).testTag("reminder-remove")) {
                         Text(t(R.string.reminder_remove), style = MaterialTheme.typography.labelLarge, color = NoveloColors.TextMuted)
                     }
-                }
-                Box(
-                    Modifier.clip(CircleShape).background(NoveloColors.Accent).clickable {
-                        // A day picked that the rule doesn't have (a Tuesday for Mon/Wed, a time already gone): its next time.
-                        val now = System.currentTimeMillis()
-                        val at = made?.next(maxOf(first, now) - 1, zone) ?: first
-                        onSave(at, made, alarm)
-                    }.padding(horizontal = 18.dp, vertical = 12.dp).testTag("reminder-save"),
-                ) {
-                    Text(t(R.string.reminder_save), style = MaterialTheme.typography.labelLarge, color = NoveloColors.OnAccent)
                 }
             }
         }

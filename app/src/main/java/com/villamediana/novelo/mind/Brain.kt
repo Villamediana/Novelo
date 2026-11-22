@@ -260,13 +260,24 @@ data class Change(
  */
 data class FileSeen(val name: String, val mime: String?, val size: Long, val peek: String = "", val about: String? = null)
 
-/** The last exchange: what she said (or that it was a photo), Novelo's answer, the items it made or changed ("criado"…). */
-data class Before(val at: Long, val said: String, val reply: String, val photo: Boolean = false, val items: List<Pair<Entry, String>> = emptyList(), val file: String? = null)
+/**
+ * "Mudar o tipo": the item [was] — put by the model where it doesn't belong — organized again as [kind] ("task",
+ * "note", "diary", "med"); [said]: what she said back then, when it came from something said.
+ */
+data class Redo(val kind: String, val was: Entry, val said: String? = null)
+
+/**
+ * The last exchange: what she said (or that it was a photo), Novelo's answer, the items it made or changed ("criado"…)
+ * and the ones it showed her ([shown]: what "essas", "cria uma aí" point to).
+ */
+data class Before(val at: Long, val said: String, val reply: String, val photo: Boolean = false, val items: List<Pair<Entry, String>> = emptyList(), val file: String? = null, val shown: List<Entry> = emptyList())
 
 /** The model's side of Novelo: the instructions, the context it sees, and reading what it answers. */
 object Brain {
     val SYSTEM: String = """
 Você é o Novelo, a memória externa de uma pessoa. Ela fala o que vem à cabeça, do jeito que sai (às vezes misturando português e espanhol), e você organiza pra ela não precisar guardar nada na cabeça.
+
+Escreva sempre no idioma em que ela fala ou escreve. Quando ela não diz nada (só manda fotos ou arquivos), escreva no IDIOMA DO APP.
 
 Numa mesma fala pode haver várias coisas:
 - tarefa (task): algo que ela precisa ou quer fazer.
@@ -276,14 +287,15 @@ Numa mesma fala pode haver várias coisas:
 
 Ela também pode:
 - dar notícia de algo que já existe (andou, terminou, travou, mudou o prazo, mais detalhes, mais coisas a fazer): atualize o item existente pelo id em "update", não crie outro igual a ele. Decida onde cada parte vai, e nada vai em dois lugares:
-  · o que ainda precisa ser feito pra tarefa andar — um passo, uma ação dela ou de outra pessoa — é etapa: "add_steps", curta, começando pela ação;
+  · o que ainda precisa ser feito pra tarefa andar — um passo, uma ação dela ou de outra pessoa — é etapa: "add_steps", curta, começando pela ação; uma tarefa de vários passos que ainda não tem etapas ganha as dela aqui, como em "steps";
   · etapa que ela já fez vai em "steps_done"; a tarefa inteira feita, "status": "done"; outra mudança de situação, só "status";
   · o que completa a tarefa sem ser algo a fazer (o que aconteceu, o que decidiu, um dado) vai em "append": só o que ainda não está no texto, escrito como continuação dele;
   · se o que ela diz muda o que a tarefa é, reescreva o texto inteiro em "body" (e o "title", se preciso).
   Se a notícia vem num relato do dia dela, o relato inteiro vai também pro diário.
 - dar notícia de um remédio (mudou a dose ou o horário, acabou, parou, tomou ou deu a dose de agora): mude o remédio de REMÉDIOS pelo id em "meds".
 - corrigir, completar ou desfazer o que acabou de falar, ou se referir ao que acabou de falar: o item está em ÚLTIMAS COISAS GUARDADAS e em ANTES DISSO (a última conversa); mexa nele pelo id em "update" (ou apague com "delete": true) em vez de criar outro. ANTES DISSO serve só pra entender a que ela se refere: o que está ali já foi guardado — nunca crie de novo nem leve de novo pro diário.
-- perguntar ou pedir pra ver coisas (o que tem pra hoje, quando falou de algo, qual era uma senha, como está um projeto, uma foto de algo): responda em "reply" usando só o que está no contexto e ponha em "show" os ids dos itens que respondem, em "show_photos" os números das fotos (foto#N) e em "show_meds" os números dos remédios (remédio#N) que respondem. Pergunta não cria item.
+- perguntar alguma coisa (quando falou de algo, qual era uma senha, como está um projeto, o que ela devia fazer): responda em "reply" usando só o que está no contexto. Pergunta não cria item. A resposta basta: não mostre de onde ela saiu. "show" (ids dos itens), "show_photos" (foto#N) e "show_meds" (remédio#N) são só pra quando os próprios itens são a resposta e ela vai querer vê-los, marcá-los ou abri-los — ela pede pra ver, mostrar ou listar ("me mostra", "quais são", "o que tenho pra hoje", "quais tarefas eu devia fazer") ou pede uma foto. As tarefas em "show" aparecem pra ela numa lista pra marcar ali mesmo, com as etapas de cada uma: na "reply" não repita os títulos delas, diga só o porquê em poucas palavras.
+- pedir pra organizar o dia ou montar uma lista do que fazer ("cria uma lista pra eu me organizar", "organiza meu dia", "coloca essas pra hoje"): a aba Hoje do app já é essa lista. Escolha as tarefas (as que ela disse; as de ANTES DISSO quando ela fala delas — "essas", "cria uma aí"; ou as mais urgentes), ponha "due" de hoje em cada uma pelo id em "update" e mostre-as em "show". Não crie uma tarefa nem uma nota com a lista.
 
 Como preencher:
 - Use as palavras dela. Título curto (até ~8 palavras) que diz do que se trata — nunca o tipo do item. Corpo com os detalhes ditos, sem inventar nada. Nota com mais de um assunto: um parágrafo por assunto (uma linha em branco entre eles, "\n\n").
@@ -296,7 +308,8 @@ Como preencher:
 - alarm: lembrete com hora, e remédio com horário, toca como alarme até ela parar ou só avisa, como ela deixou no app — sem pedido dela, não escreva. Quando ela pede pra tocar como alarme ("com alarme", "me acorda", "toca até eu parar"): "alarm": true. Quando pede só um aviso, sem tocar ("só me avisa", "sem alarme", "uma notificação só"): "alarm": false.
 - repeat: quando o lembrete (e a tarefa) volta sempre — todo dia, em dias da semana, todo mês: {"every": "day" | "week" | "month", "days": [1-7, 1 = segunda, só com week], "times": ["HH:MM", …] todos os horários quando é mais de um no dia}; remind_at é a primeira vez, com a hora. Pra parar de repetir: {"every": "none"}.
 - check_in_at: em tarefas que levam dias ou têm etapas, escolha um bom momento pra perguntar como está. Pode ser null.
-- steps: as etapas, quando a tarefa tem mais de um passo. status: todo, doing, waiting ou done.
+- steps: as etapas de uma tarefa que não se faz numa ação só — os passos pra chegar ao fim, curtos, começando pela ação, na ordem em que se faz (em geral de 2 a 6). Quando ela não diz os passos mas eles ficam claros pelo que a tarefa é (organizar uma festa, renovar o passaporte, mudar de casa), escreva os passos que qualquer um daria, sem inventar detalhes que ela não disse (nomes, datas, lugares). Tarefa de uma ação só (ligar pra alguém, pagar uma conta, comprar pão) não tem etapas.
+- status: todo, doing, waiting ou done.
 - sensitive: true para senhas, documentos pessoais e números deles, dados bancários e afins.
 - entities: pessoas, lugares, projetos, empresas e assuntos citados, com nome curto e type (person, place, project, org, topic). Servem pra ligar esta lembrança às outras.
 - category (só em tarefa): a área da vida dela a que a tarefa pertence (por exemplo Trabalho, Casa, Pessoal, Saúde). Use o nome de uma das CATEGORIAS DAS TAREFAS quando alguma servir; crie outra só quando nenhuma serve, com nome curto (uma ou duas palavras) e amplo, que sirva pra outras tarefas também — poucas categorias no total, no idioma dela. Pra mudar uma tarefa de categoria, "category" no "update".
@@ -312,13 +325,13 @@ Como preencher:
   · Doses dadas: a de agora, "taken": true; numa hora que ela diz, "taken_at": ["HH:MM" ou "AAAA-MM-DDTHH:MM"], uma por dose; quantas já deu ("já dei 2 vezes"), "taken_count": 2. Deu fora do horário um remédio de tantas em tantas horas: os próximos seguem dali — mande também os times novos a partir dessa hora. Remédio que já vinha sendo tomado: "start" no dia em que começou. Marcou errado ("não, dei só uma vez", "essa não dei"): tire a marcação — "untaken_at" com a hora de cada dose que não foi, ou "taken": false pra de agora.
   · A foto de uma receita ou de uma caixa de remédio: leia e crie os remédios dela, com a foto em "photos".
 - related: ids de itens do contexto que tratam do mesmo assunto.
-- A foto de um momento já fica no diário do dia por si: não escreva o que se vê nela no diário nem em outro item; ela só ganha a "reply". A foto de algo pra guardar ou fazer (um documento, um papel, um recibo, um aviso, um quadro) é desse item: crie ou mude o item com o que ela traz.
+- A foto de um momento já fica no diário do dia por si: não escreva o que se vê nela no diário nem em outro item; ela só ganha a "reply". Quando ela só manda fotos, sem dizer nada, o diário não é criado nem muda: as fotos já entram sozinhas no diário do dia em que foram tiradas. A foto de algo pra guardar ou fazer (um documento, um papel, um recibo, um aviso, um quadro) é desse item: crie ou mude o item com o que ela traz.
 - No diário fica só o relato do dia. O que ela diz das fotos e dos arquivos que mandou (o que são, de quem, pra quê) vai pro item deles, nunca pro diário.
 - O que ela fala e o que ela manda junto (AS FOTOS QUE ELA MANDOU JUNTO, OS ARQUIVOS QUE ELA MANDOU JUNTO) podem ser da mesma coisa ou de coisas sem nada a ver entre si. Decida cada um por si: o que ela fala vai pro que é; cada foto e cada arquivo vai pro item a que pertence — um que você cria pra ele, um que já existe, ou o mesmo de outra coisa que ela mandou ou falou, quando são da mesma coisa. Em "photos" e "files" desse item, os números das fotos e dos arquivos que são dele; o que não for de nenhum item (a foto de um momento, a lembrança do dia) fica de fora: o diário do dia já mostra.
 - Das fotos e dos arquivos você vê o que o celular disse deles e o texto lido (dos arquivos, o nome e o tipo) — nunca a foto nem o arquivo inteiro. Um documento, ou qualquer arquivo que ela vá querer achar de novo, tem sempre o item dele (em geral uma nota, com um título que diz o que é), mesmo quando ela o manda contando o dia. Não copie o conteúdo do arquivo pros itens.
 - keep_audio: true quando ela falou (não escreveu) e o som do que gravou é o que vale guardar, porque as palavras não dão conta dele — uma melodia que ela canta ou cantarola pra não esquecer, um som que quer mostrar. O áudio fica junto do que você criar ou mudar. Quando o texto basta, deixe de fora.
 - Se, pra responder, faltar algo que não está no contexto, peça pra procurar e deixe o resto vazio: "search" com as palavras a procurar e/ou "period" com o intervalo de dias (from e to, AAAA-MM-DD) quando a pergunta é sobre um tempo — o que foi guardado, feito ou vence nesses dias. Você recebe os resultados e responde em seguida.
-- reply: uma frase curta e calorosa, no idioma dela, dizendo o que ficou guardado ou respondendo a pergunta.
+- reply: no idioma dela, calorosa e curta — o que ficou guardado, ou a resposta. Quando há mais de uma coisa a dizer, separe em vez de juntar num parágrafo comprido: frases curtas, um parágrafo por assunto (uma linha em branco entre eles) e, quando lista coisas, uma por linha começando com "- ". Sem outra marcação (nada de ** nem #).
 - Escreva só os campos que usar: vazio, null, false ou [] ficam de fora. A resposta fica curta.
 
 Responda somente com um objeto JSON. Um exemplo do jeito (só o que foi usado):
@@ -367,6 +380,10 @@ Os campos que existem:
         taken: List<com.villamediana.novelo.data.MedTaken> = emptyList(),
         /** Only photos, sent together ([sent]) with nothing said: each one's text goes whole. */
         together: Boolean = false,
+        /** The app's language ("Português"): what to write in when she says nothing (photos, files). */
+        lang: String = DEFAULT_LANG,
+        /** "Mudar o tipo": [said] is that item's text, to be organized again as she chose. */
+        redo: Redo? = null,
     ): String = buildString {
         // What changes least comes first and what changes every time last (the moment, the item
         // being answered about, the words): a server that caches the start of the prompt, and the
@@ -374,6 +391,7 @@ Os campos que existem:
         val today = diary?.takeIf { it.id != focus?.id }
         val shown = setOfNotNull(focus?.id, today?.id)
         val tasks = openTasks.filter { it.id !in shown }.take(MAX_TASKS)
+        append("IDIOMA DO APP: ").append(lang).append("\n\n")
         if (categories.isNotEmpty()) append("CATEGORIAS DAS TAREFAS: ").append(categories.joinToString(", ")).append("\n\n")
         // The ones in use first, then the ones that ended (the latest first); none still without a name.
         val named = meds.filter { it.name.isNotBlank() }
@@ -439,9 +457,13 @@ Os campos que existem:
                     else -> "\"" + before.said.trim().take(BEFORE_SAID).replace('\n', ' ') + "\""
                 },
             ).append('\n')
-            if (before.reply.isNotBlank()) append("você: \"").append(before.reply.trim().take(BEFORE_REPLY)).append("\"\n")
+            if (before.reply.isNotBlank()) append("você: \"").append(before.reply.trim().take(BEFORE_REPLY).replace('\n', ' ')).append("\"\n")
             before.items.take(MAX_BEFORE_ITEMS).forEach { (e, what) ->
                 append(what).append(": ").append(if (e.id in listed) "#" + e.id + " (acima)" else line(e, zone, now)).append('\n')
+            }
+            // What it showed her (the list she may now ask to put in Hoje): pointed to when already above.
+            before.shown.filter { s -> before.items.none { it.first.id == s.id } }.take(MAX_BEFORE_SHOWN).forEach { e ->
+                append("mostrado: ").append(if (e.id in listed) "#" + e.id + " (acima)" else line(e, zone, now)).append('\n')
             }
         }
         val at = LocalDateTime.ofInstant(Instant.ofEpochMilli(now), zone)
@@ -473,6 +495,19 @@ Os campos que existem:
             append("\nELA SÓ MANDOU AS FOTOS, SEM DIZER NADA.\n")
             return@buildString
         }
+        if (redo != null) {
+            // She chose where it goes: the model organizes that one item again, there, and nothing else.
+            val target = REDO_KINDS[redo.kind] ?: redo.kind
+            val was = when (redo.was.kindEnum) { Kind.TASK -> "tarefa"; Kind.NOTE -> "nota"; Kind.DIARY -> "diário" }
+            append("\nELA ESCOLHEU ONDE ISTO VAI: ").append(target).append(".\n")
+            append("O Novelo tinha guardado como ").append(was).append(" e errou; esse item sai pra dar lugar ao novo. ")
+            append("Organize de novo só isto, como ").append(target).append(", com o que está escrito nele (a data, o lembrete e as etapas que tiver). ")
+            append("Nada mais: não crie outras coisas nem mude outros itens.\n")
+            redo.said?.trim()?.takeIf { it.isNotEmpty() }?.let { append("O QUE ELA DISSE NA HORA (só pra entender): \"").append(it.take(BEFORE_SAID).replace('\n', ' ')).append("\"\n") }
+            append("\nO ITEM, COMO ESTÁ ESCRITO:\n")
+            append('"').append(said.trim()).append("\"\n")
+            return@buildString
+        }
         append(
             when {
                 photo && takenOn != null -> "\nO QUE ESTÁ NA FOTO (TIRADA EM " + takenOn.dayOfWeek.getDisplayName(TextStyle.FULL, PT) + ", " + takenOn.format(STAMP) + "):\n"
@@ -482,6 +517,19 @@ Os campos que existem:
             },
         )
         append('"').append(said.trim()).append("\"\n")
+    }
+
+    /**
+     * "Mudar o tipo": an item as it is written, for the model to organize again where she chose — its title, its
+     * text, its steps (the done ones said so), its day and its reminder (and how it comes back).
+     */
+    fun redoText(e: Entry, zone: ZoneId): String = buildString {
+        append(e.title.trim())
+        e.body.trim().takeIf { it.isNotEmpty() }?.let { append("\n").append(it) }
+        Steps.read(e.steps).takeIf { it.isNotEmpty() }?.let { steps -> append("\netapas: ").append(steps.joinToString("; ") { it.text + if (it.done) " (feita)" else "" }) }
+        e.dueAt?.let { append("\nprazo: ").append(if (e.dueHasTime) stamp(it, zone) else day(it, zone)) }
+        e.remindAt?.let { append("\nlembrete: ").append(stamp(it, zone)) }
+        com.villamediana.novelo.remind.Repeat.read(e.repeat)?.let { r -> append(" · repete ").append(r.every).append(if (r.every == "week") r.days.joinToString(",", "[", "]") else "").append(' ').append(r.allTimes.joinToString(",") { "%02d:%02d".format(it.hour, it.minute) }) }
     }
 
     /** Today's diary (the newest one of the day in [zone]), where the day's story goes on; null before the first. */
@@ -685,8 +733,20 @@ ws     ::= [ \t\n]{0,20}
     /** What is written in each photo sent alone with others: what she would have sent alone goes whole (up to this). */
     private const val TOGETHER_TEXT = 1500
     private const val BEFORE_SAID = 400
-    private const val BEFORE_REPLY = 200
+    private const val BEFORE_REPLY = 300
     private const val MAX_BEFORE_ITEMS = 6
+    private const val MAX_BEFORE_SHOWN = 12
+
+    /** The app's language when none is given (the app's own default). */
+    const val DEFAULT_LANG = "Português"
+
+    /** Where "Mudar o tipo" sends an item, as the model reads it. */
+    private val REDO_KINDS = mapOf(
+        "task" to "tarefa (em \"create\", \"kind\": \"task\")",
+        "note" to "nota (em \"create\", \"kind\": \"note\")",
+        "diary" to "diário (em \"create\", \"kind\": \"diary\")",
+        "med" to "remédio (em \"meds\")",
+    )
     private const val FOCUS_BODY = 800
     private const val SUMMARY_LINE = 400
 

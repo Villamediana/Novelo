@@ -32,9 +32,11 @@ class Keeper(
      * [sentPhotos] and [sentFiles]: the photos and files she sent with it, in the order the model saw
      * them numbered (1, 2…): an item's numbers become theirs. [photo]: the photo she sent alone (the
      * capture itself), which a medicine made from it keeps. [saidAt]: when she said it — a time from now
-     * ("daqui a 10 minutos") counts from there, not from when the answer came.
+     * ("daqui a 10 minutos") counts from there, not from when the answer came. [diaryAt]: the moment whose day a
+     * diary made here belongs to — photos sent alone go to the day they were taken, not to today (a diary written
+     * "today" about yesterday's photos sat beside yesterday's own, in another language); null: now.
      */
-    suspend fun apply(plan: Plan, captureId: Long?, sentPhotos: List<Long> = emptyList(), sentFiles: List<Long> = emptyList(), photo: Long? = null, saidAt: Long? = null): Result = db.withTransaction {
+    suspend fun apply(plan: Plan, captureId: Long?, sentPhotos: List<Long> = emptyList(), sentFiles: List<Long> = emptyList(), photo: Long? = null, saidAt: Long? = null, diaryAt: Long? = null): Result = db.withTransaction {
         /** An item's numbers → (all of them, these capture ids). */
         fun picked(nums: List<Int>, ids: List<Long>): Pair<Boolean, List<Long>> =
             if (Picks.ALL in nums) true to emptyList() else false to nums.mapNotNull { ids.getOrNull(it - 1) }.distinct()
@@ -72,11 +74,13 @@ class Keeper(
             if (to != null && to !in categories) categories += to
         }
 
-        for (item in plan.create) {
+        // The diary's day: when the photos were taken, or now (never one ahead of now).
+        val diaryDay = diaryAt?.coerceAtMost(now) ?: now
+        for (item in distinct(plan.create)) {
             val kind = Kind.of(item.kind) ?: continue
             // One diary a day: the day's story told again goes on in the diary already there.
             if (kind == Kind.DIARY) {
-                val day = DayDiary.bounds(now, z)
+                val day = DayDiary.bounds(diaryDay, z)
                 val today = db.entries().diariesBetween(day.first, day.last).firstOrNull()
                 if (today != null) {
                     val body = DayDiary.merge(today.body, item.body)
@@ -99,6 +103,27 @@ class Keeper(
             val due = Brain.time(item.due, z, base)
             val status = if (kind == Kind.TASK) (Status.of(item.status) ?: Status.TODO) else null
             val (repeat, remindAt) = repeating(item.repeat, ahead(item.remindAt), now, z)
+            // A task just like one still open (the same words): that one, told some more — never a second one.
+            val twin = if (kind == Kind.TASK && status != Status.DONE && repeat == null) twinOf(item, known, now, z, due?.first, remindAt) else null
+            if (twin != null) {
+                var e: Entry = twin
+                val steps = Steps.read(e.steps)
+                val more = item.steps.filter { a -> a.isNotBlank() && steps.none { Steps.same(a, it.text) } }.map { Step(it.trim()) }
+                if (more.isNotEmpty()) e = e.copy(steps = Steps.write(steps + more))
+                item.body.trim().takeIf { it.isNotEmpty() && !Words.of(e.body).joinToString(" ").contains(Words.of(it).joinToString(" ")) }?.let { e = e.copy(body = joined(e.body, it)) }
+                if (e.dueAt == null && due != null) e = e.copy(dueAt = due.first, dueHasTime = due.second)
+                if (remindAt != null && (e.remindAt == null || e.remindAt <= now)) e = e.copy(remindAt = remindAt, rungAt = null, alarm = item.alarm ?: e.alarm)
+                if (e.category == null) category(item.category)?.let { e = e.copy(category = it) }
+                val joins = item.photos.isNotEmpty() || item.files.isNotEmpty()
+                if (e != twin || joins) db.entries().update(e.copy(updatedAt = now))
+                // Changed or not, it is what she asked for: its card is there in the answer.
+                outcomes += outcome(e.id, Outcome.UPDATED, item.photos, item.files)
+                if (e.remindAt != twin.remindAt) touched += e.id
+                known += e.id
+                tieTopics(e.id, item.entities)
+                item.related.filter { it != e.id && db.entries().get(it) != null }.forEach { other -> db.graph().link(Link(minOf(e.id, other), maxOf(e.id, other))) }
+                continue
+            }
             val entry = Entry(
                 kind = kind.key,
                 title = item.title.trim().take(140),
@@ -116,7 +141,8 @@ class Keeper(
                 // With a time it rings as an alarm (or only notifies) as she asked; unsaid, as Ajustes says.
                 alarm = item.alarm ?: alarmByDefault(),
                 sensitive = item.sensitive,
-                createdAt = now,
+                // A diary of the day the photos were taken is that day's.
+                createdAt = if (kind == Kind.DIARY) diaryDay else now,
                 updatedAt = now,
                 doneAt = if (status == Status.DONE) now else null,
                 captureId = captureId,
@@ -225,6 +251,44 @@ class Keeper(
         // The first time is the reminder said, when it falls on the rule; otherwise the rule's next.
         val first = rule.next(maxOf(base, now + 1) - 1, z) ?: return null to remind
         return com.villamediana.novelo.remind.Repeat.write(rule) to first
+    }
+
+    /**
+     * The model saying the same thing twice in one answer (two tasks with the same words): once, the steps,
+     * photos and files of both together.
+     */
+    private fun distinct(items: List<NewItem>): List<NewItem> {
+        val out = ArrayList<NewItem>()
+        for (item in items) {
+            val kind = Kind.of(item.kind)
+            val words = Words.of(item.title).joinToString(" ")
+            val i = out.indexOfFirst { kind != null && kind != Kind.DIARY && Kind.of(it.kind) == kind && words.isNotEmpty() && Words.of(it.title).joinToString(" ") == words }
+            if (i < 0) { out += item; continue }
+            val first = out[i]
+            out[i] = first.copy(
+                steps = first.steps + item.steps.filter { a -> first.steps.none { Steps.same(a, it) } },
+                body = first.body.ifBlank { item.body },
+                photos = (first.photos + item.photos).distinct(),
+                files = (first.files + item.files).distinct(),
+                entities = (first.entities + item.entities).distinctBy { Words.of(it.name).joinToString(" ") },
+            )
+        }
+        return out
+    }
+
+    /**
+     * An open task with the same words as [item] (not one of [known], made or changed in this answer), that
+     * this one would only repeat: it doesn't repeat itself, and has no other day ([due]) or reminder ahead
+     * ([remind]) than the ones said — another day or hour is another time of it, a task of its own.
+     */
+    private suspend fun twinOf(item: NewItem, known: Set<Long>, now: Long, z: ZoneId, due: Long?, remind: Long?): Entry? {
+        val words = Words.of(item.title).joinToString(" ").takeIf { it.isNotEmpty() } ?: return null
+        fun day(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(z).toLocalDate()
+        return db.entries().openTasks().firstOrNull { e ->
+            e.id !in known && e.repeat == null && Words.of(e.title).joinToString(" ") == words &&
+                (due == null || e.dueAt == null || day(due) == day(e.dueAt)) &&
+                (remind == null || e.remindAt == null || e.remindAt <= now || remind / 60_000 == e.remindAt / 60_000)
+        }
     }
 
     private suspend fun tieTopics(entryId: Long, topics: List<NamedTopic>) {

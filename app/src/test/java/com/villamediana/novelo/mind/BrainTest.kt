@@ -138,7 +138,8 @@ class BrainTest {
         val last = Entry(id = 51, kind = "note", title = "Placa do carro", createdAt = now, updatedAt = now)
         val ctx = Brain.context("cheguei na estação", now, zone, listOf(task), emptyList(), recent = listOf(last), diary = diary)
         // A server caching the prompt's start (and the phone) reuse the open tasks and the day's diary.
-        assertTrue(ctx, ctx.startsWith("TAREFAS ABERTAS:\n#12 "))
+        // The app's language first (it changes least of all), then the open tasks.
+        assertTrue(ctx, ctx.startsWith("IDIOMA DO APP: Português\n\nTAREFAS ABERTAS:\n#12 "))
         val order = listOf("TAREFAS ABERTAS", "DIÁRIO DE HOJE", "ÚLTIMAS COISAS GUARDADAS", "AGORA:", "O QUE ELA DISSE").map { ctx.indexOf(it) }
         assertTrue(ctx, order.all { it >= 0 } && order == order.sorted())
         assertTrue(ctx.trimEnd().endsWith("\"cheguei na estação\""))
