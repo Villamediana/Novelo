@@ -59,8 +59,11 @@ importa; um botão pra pôr uma tarefa no Hoje; "o que você disse" só quando a
   perto primeiro; não a que se repete (estaria todo dia). Fica antes de "Feitas hoje"; uma em andamento que está aí
   não repete em "Em andamento". O mesmo em `sections.js` (`WebParityTest`: o Hoje de agora e o de um dia antes).
 - **Vale adiantar** (`mind/Advice.kt`, `Advisor`; `ui/library/Advice.kt`): no topo do Hoje, até 3 dicas do modelo
-  que pensa — a tarefa ou uma etapa dela (com as palavras dela) e o porquê em poucas palavras. Ele vê o idioma, o
-  momento e as tarefas abertas (`Brain.line`, sem as que se repetem). Econômico: pergunta quando o Hoje abre e o
+  que pensa — a tarefa ou uma etapa dela (com as palavras dela) e o porquê em poucas palavras — **só do que ainda
+  não está no Hoje** (`Advisor.inHoje`: atrasadas, de hoje, em andamento, dos próximos dias, "No Hoje" e as que se
+  repetem não vão pro modelo, e a tela filtra de novo). Ele vê o idioma, as tarefas fora do Hoje (`Brain.line`) e o
+  momento **por último** (o começo do pedido é sempre igual: o cache do servidor reaproveita). Sem nada fora do
+  Hoje, nada é perguntado. Econômico: pergunta quando o Hoje abre e o
   dia ainda não tem resposta; de novo só se as tarefas mudaram, 3 h depois da última, até 3 vezes por dia; a
   tentativa conta antes de ir (uma falha não vira uma chamada a cada abertura). Sem rede ou sem inteligência
   pronta: nada. Marcar ali marca a etapa (ou a tarefa); × oculta uma, "Ocultar por hoje" todas — até amanhã. Ajustes
