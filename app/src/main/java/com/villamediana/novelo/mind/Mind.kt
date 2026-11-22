@@ -64,6 +64,8 @@ sealed interface MindState {
         val shownMeds: List<Long> = emptyList(),
         /** Under each task shown, only these of its steps (1.83: not all of them); a task not here shows none. */
         val shownSteps: Map<Long, List<String>> = emptyMap(),
+        /** What it shows, in its order (1.83.2): items whole, or steps of tasks alone; empty: [shown], whole. */
+        val shownRefs: List<ShowRef> = emptyList(),
     ) : MindState
 
     data class Problem(val captureId: Long?, val need: Need?, val message: String, val said: String? = null) : MindState
@@ -771,7 +773,7 @@ class Mind(
         if (last.reply.isNullOrBlank() && outcomes.none { it.action != Outcome.DELETED } && shown.isEmpty()) return
         val answer = MindState.Answer(
             last.id, if (last.source == Capture.FILE || last.redoOf != null) "" else last.transcript.orEmpty(), last.reply.orEmpty(), outcomes, shown,
-            photo = last.source == "photo", typed = last.source == Capture.TEXT, photos = longs(last.shownPhotos), shownSteps = stepsOf(last.shownSteps),
+            photo = last.source == "photo", typed = last.source == Capture.TEXT, photos = longs(last.shownPhotos), shownSteps = stepsOf(last.shownSteps).second, shownRefs = stepsOf(last.shownSteps).first,
         )
         _state.compareAndSet(MindState.Idle, answer)
     }
@@ -978,8 +980,8 @@ class Mind(
                 .map { it.createdAt }.distinctBy { DayDiary.bounds(it, zone()).first }.forEach { diaryFor(it) }
             runCatching { reminders.sync(result.touched) }
             if (result.medsChanged) runCatching { reminders.syncMeds() }
-            val shown = plan.show.distinct().filter { db.entries().get(it) != null }
-            val shownSteps = plan.showSteps.filterKeys { it in shown }
+            val (shownRefs, shownSteps) = shownOf(plan)
+            val shown = shownRefs.map { it.id }.distinct()
             val shownPhotos = plan.showPhotos.distinct().filter { p -> p != id && db.captures().get(p)?.let { it.source == "photo" && it.imagePath != null } == true }
             val shownMeds = plan.showMeds.distinct().filter { it !in result.meds && db.meds().get(it) != null }
             // The recording goes, unless the model saw its sound is what she wants kept.
@@ -993,14 +995,14 @@ class Mind(
                     outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), result.outcomes),
                     shown = ids.encodeToString(ListSerializer(Long.serializer()), shown),
                     shownPhotos = ids.encodeToString(ListSerializer(Long.serializer()), shownPhotos),
-                    shownSteps = stepsJson(shownSteps),
+                    shownSteps = stepsJson(shownRefs, shownSteps),
                     audioPath = if (keep) c.audioPath else null,
                     sound = keep,
                 ),
             )
             if (!keep) c.audioPath?.let { File(it).delete() }
             // A file sent alone: nothing was said (its name isn't words of hers).
-            say(MindState.Answer(id, if (file) "" else said, plan.reply, result.outcomes, shown, photo, typed, shownPhotos, meds = result.meds, shownMeds = shownMeds, shownSteps = shownSteps))
+            say(MindState.Answer(id, if (file) "" else said, plan.reply, result.outcomes, shown, photo, typed, shownPhotos, meds = result.meds, shownMeds = shownMeds, shownSteps = shownSteps, shownRefs = shownRefs))
         } catch (e: NotReady) {
             // Already written in (what failed came after): it stays done, never to be written in again.
             if (c.state == Capture.DONE) return
@@ -1122,8 +1124,8 @@ class Mind(
         runCatching { reminders.sync(result.touched) }
         if (result.medsChanged) runCatching { reminders.syncMeds() }
         val mineIds = pics.map { it.id }.toSet()
-        val shown = plan.show.distinct().filter { db.entries().get(it) != null }
-        val shownSteps = plan.showSteps.filterKeys { it in shown }
+        val (shownRefs, shownSteps) = shownOf(plan)
+        val shown = shownRefs.map { it.id }.distinct()
         val shownPhotos = plan.showPhotos.distinct().filter { p -> p !in mineIds && db.captures().get(p)?.let { it.source == "photo" && it.imagePath != null } == true }
         val shownMeds = plan.showMeds.distinct().filter { it !in result.meds && db.meds().get(it) != null }
         // The newest keeps what the answer showed too (the next turn of the conversation looks back at it).
@@ -1132,11 +1134,11 @@ class Mind(
                 now.copy(
                     shown = ids.encodeToString(ListSerializer(Long.serializer()), shown),
                     shownPhotos = ids.encodeToString(ListSerializer(Long.serializer()), shownPhotos),
-                    shownSteps = stepsJson(shownSteps),
+                    shownSteps = stepsJson(shownRefs, shownSteps),
                 ).also { db.captures().update(it) },
             )
         }
-        say(MindState.Answer(id, "", plan.reply, result.outcomes, shown, photo = true, photos = shownPhotos, meds = result.meds, shownMeds = shownMeds, shownSteps = shownSteps))
+        say(MindState.Answer(id, "", plan.reply, result.outcomes, shown, photo = true, photos = shownPhotos, meds = result.meds, shownMeds = shownMeds, shownSteps = shownSteps, shownRefs = shownRefs))
     }
 
     /** The model made nothing where she chose: the item stays as it was (the transaction is undone). */
@@ -1199,13 +1201,32 @@ class Mind(
         if (was.captureId != null && e.captureId != was.captureId) db.entries().update(e.copy(captureId = was.captureId))
     }
 
-    /** The steps shown under each task, as kept with the capture ({"12": ["…"]}). */
-    private fun stepsJson(m: Map<Long, List<String>>): String =
-        ids.encodeToString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), ListSerializer(String.serializer())), m.mapKeys { it.key.toString() })
+    /**
+     * What the answer shows (1.83.2), of what still exists: its order (items whole, steps alone — a step of a task
+     * also shown whole goes under it, not alone), and the steps under each task shown whole.
+     */
+    private suspend fun shownOf(plan: Plan): Pair<List<ShowRef>, Map<Long, List<String>>> {
+        val refs = plan.shownRefs.distinct().filter { db.entries().get(it.id) != null }
+        val whole = refs.filter { it.step == null }.map { it.id }.toSet()
+        val under = whole.associateWith { id -> (plan.showSteps[id].orEmpty() + refs.filter { it.id == id && it.step != null }.mapNotNull { it.step }).distinct() }.filterValues { it.isNotEmpty() }
+        return refs.filter { it.step == null || it.id !in whole } to under
+    }
 
-    private fun stepsOf(text: String): Map<Long, List<String>> = runCatching {
-        ids.decodeFromString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), ListSerializer(String.serializer())), text).mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }.toMap()
-    }.getOrDefault(emptyMap())
+    @kotlinx.serialization.Serializable
+    private data class Shown(val refs: List<ShowRef> = emptyList(), val steps: Map<String, List<String>> = emptyMap())
+
+    /** What an answer showed, kept with its capture: {"refs": [...], "steps": {"12": ["…"]}}. */
+    private fun stepsJson(refs: List<ShowRef>, steps: Map<Long, List<String>>): String =
+        ids.encodeToString(Shown.serializer(), Shown(refs, steps.mapKeys { it.key.toString() }))
+
+    /** Read back: this shape, or 1.83's (only the steps by id). */
+    private fun stepsOf(text: String): Pair<List<ShowRef>, Map<Long, List<String>>> {
+        fun byId(m: Map<String, List<String>>) = m.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }.toMap()
+        runCatching { lenient.decodeFromString(Shown.serializer(), text) }.getOrNull()?.takeIf { it.refs.isNotEmpty() || it.steps.isNotEmpty() }?.let { return it.refs to byId(it.steps) }
+        return emptyList<ShowRef>() to runCatching { byId(ids.decodeFromString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), ListSerializer(String.serializer())), text)) }.getOrDefault(emptyMap())
+    }
+
+    private val lenient = Json { ignoreUnknownKeys = true }
 
     /** What a photo shows, said by Omni on the phone; null when it can't say. */
     private suspend fun look(f: File): String? {

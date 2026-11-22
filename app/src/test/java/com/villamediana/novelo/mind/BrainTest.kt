@@ -197,4 +197,13 @@ class BrainTest {
         assertEquals(true, p.update.single().today)
         assertEquals(true, p.create.single().today)
     }
+
+    /** "show" (1.83.2): items whole or steps alone, in order, however written; never the whole answer lost. */
+    @Test
+    fun whatAnswersIsReadAsItemsOrStepsAlone() {
+        val p = Brain.parse("""{"reply":"x","show":[7,{"id":"#1","step":"assinatura"},{"id":2,"steps":["a",""]},"#4",{"step":"sem id"},12.7,{"id":3}]}""")!!
+        assertEquals(listOf(ShowRef(7), ShowRef(1, "assinatura"), ShowRef(2, "a"), ShowRef(4), ShowRef(12), ShowRef(3)), p.shownRefs)
+        assertEquals(listOf(7L, 1L, 2L, 4L, 12L, 3L), p.show)
+        assertEquals(listOf(ShowRef(9)), Brain.parse("""{"show":9}""")!!.shownRefs)
+    }
 }

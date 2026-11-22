@@ -1195,15 +1195,29 @@ class ScreensTest {
     }
 
     @Test
-    fun withNoStepsChosenTheNextOpenOnesShow() {
-        val e = Entry(
+    fun anAnswerCanShowStepsAloneWithoutTheirTask() {
+        val party = Entry(
             id = 5, kind = "task", title = "Festa", status = "todo", createdAt = now, updatedAt = now,
-            steps = Steps.write(listOf(Step("convidar", done = true), Step("decorar"), Step("encomendar os doces"), Step("comprar bebidas"), Step("limpar a casa"))),
+            steps = Steps.write(listOf(Step("convidar", done = true), Step("decorar"), Step("encomendar os doces"), Step("comprar bebidas"))),
         )
-        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { com.villamediana.novelo.ui.home.AnswerList(listOf(e), onOpen = {}, onToggle = {}, onToggleStep = { _, _ -> }) } }
-        // The model chose none: the next three open ones (not the done one, not all).
-        listOf("decorar", "encomendar os doces", "comprar bebidas").forEach { compose.onNodeWithText(it).assertExists() }
-        listOf("convidar", "limpar a casa").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        val trip = Entry(id = 6, kind = "task", title = "Viagem", status = "todo", createdAt = now, updatedAt = now, steps = Steps.write(listOf(Step("reservar o hotel"))))
+        val refs = listOf(com.villamediana.novelo.mind.ShowRef(5, "Encomendar os doces"), com.villamediana.novelo.mind.ShowRef(6), com.villamediana.novelo.mind.ShowRef(5, "não existe mais"))
+        var ticked: Pair<Long, Int>? = null
+        compose.setContent {
+            NoveloTheme(ThemeMode.LIGHT) {
+                com.villamediana.novelo.ui.home.AnswerList(refs, mapOf(5L to party, 6L to trip), onOpen = {}, onToggle = {}, onToggleStep = { id, k -> ticked = id to k })
+            }
+        }
+        // The step alone, with its task small under it; no line of the task itself; the trip whole, with no steps chosen.
+        compose.onNodeWithTag("answer-alone-5-2").assertExists()
+        compose.onNodeWithText("Festa", substring = true).assertExists()
+        compose.onNodeWithTag("answer-task-5").assertDoesNotExist()
+        compose.onNodeWithTag("answer-task-6").assertExists()
+        compose.onNodeWithText("reservar o hotel").assertDoesNotExist()
+        listOf("decorar", "comprar bebidas", "não existe mais").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithTag("answer-alone-5-2").onChildren().onFirst().performClick()
+        assertEquals(5L to 2, ticked)
+        shot("02d-answer-steps-alone")
     }
 
     @Test

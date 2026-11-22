@@ -132,33 +132,37 @@ internal fun ReplyText(reply: String) {
     }
 }
 
-/** The open steps shown under a task when the answer chose none (see AnswerList). */
-private const val NEXT_STEPS = 3
-
 /** Up to this long, the answer's first paragraph is a size up. */
 private const val LEAD = 100
 
 /**
- * The items that answer, as a list to tick right there (the tasks she asked about, what to do today):
- * a circle that ticks the task itself — one that repeats, the time that counts now — and its steps under
- * it, each with its own small circle. A tap on the words opens it. Notes and diaries, a line to open.
+ * What answers, as a list to tick right there, in the order the answer gave (1.83.2): a task whole — its circle ticks
+ * it (one that repeats, the time that counts now), with the steps the answer chose under it — or one step of a task
+ * alone, its own circle, the task small under it (the model chooses: the task isn't a must). A tap on the words opens
+ * it. Notes and diaries, a line to open.
  */
 @Composable
 internal fun AnswerList(
-    entries: List<Entry>,
+    refs: List<com.villamediana.novelo.mind.ShowRef>,
+    byId: Map<Long, Entry>,
     onOpen: (Long) -> Unit,
     onToggle: (Entry) -> Unit,
     onToggleStep: (Long, Int) -> Unit,
-    /** Under each task, only the steps the answer chose (1.83); a task not here shows none. */
+    /** Under each task shown whole, the steps the answer chose (none: none). */
     steps: Map<Long, List<String>> = emptyMap(),
     /** "Hoje" by hand: in Hoje today, or out of it (its due day untouched). */
     onMyDay: (Entry, Boolean) -> Unit = { _, _ -> },
     now: Long = System.currentTimeMillis(),
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
+    // What still is: a step alone that is no more (written again, taken out) has no line.
+    val lines = refs.mapNotNull { r ->
+        val e = byId[r.id] ?: return@mapNotNull null
+        if (r.step == null) Line(r, e, -1) else Steps.read(e.steps).indexOfFirst { Steps.same(r.step, it.text) }.takeIf { it >= 0 }?.let { Line(r, e, it) }
+    }.distinctBy { it.ref.id to it.index }
     Column(Modifier.fillMaxWidth().testTag("answer-list"), verticalArrangement = Arrangement.spacedBy(GroupGap)) {
-        entries.forEachIndexed { i, e ->
-            val shape = groupShape(i, entries.size)
+        lines.forEachIndexed { i, (ref, e, k) ->
+            val shape = groupShape(i, lines.size)
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -168,12 +172,48 @@ internal fun AnswerList(
                     .stitched(shape, StitchColor)
                     .padding(end = 16.dp, top = 6.dp, bottom = 6.dp),
             ) {
-                // The steps the answer chose; when it chose none at all (a model that left show_steps out), the next
-                // few open ones of each — never none, never all.
-                val chosen = if (steps.isEmpty()) Steps.read(e.steps).filter { !it.done }.take(NEXT_STEPS).map { it.text } else steps[e.id].orEmpty()
-                if (e.kindEnum == Kind.TASK) TaskLine(e, chosen, now, zone, onOpen, onToggle, onToggleStep, onMyDay)
-                else OtherLine(e, onOpen)
+                when {
+                    ref.step != null -> StepAlone(e, k, onOpen, onToggleStep)
+                    e.kindEnum == Kind.TASK -> TaskLine(e, steps[e.id].orEmpty(), now, zone, onOpen, onToggle, onToggleStep, onMyDay)
+                    else -> OtherLine(e, onOpen)
+                }
             }
+        }
+    }
+}
+
+/** One line of the answer's list: [ref] of [e]; [index] the step's place when it is a step alone (-1: the item). */
+private data class Line(val ref: com.villamediana.novelo.mind.ShowRef, val e: Entry, val index: Int)
+
+/** A step alone: its circle ticks it in the task; the task, small under it, says whose it is (a tap opens it). */
+@Composable
+private fun StepAlone(e: Entry, k: Int, onOpen: (Long) -> Unit, onToggleStep: (Long, Int) -> Unit) {
+    val s = remember(e.steps, k) { Steps.read(e.steps).getOrNull(k) } ?: return
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp).testTag("answer-alone-${e.id}-$k")) {
+        CheckCircle(s.done, NoveloColors.Accent, { onToggleStep(e.id, k) })
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .clickable { onOpen(e.id) }
+                .padding(vertical = 6.dp),
+        ) {
+            Text(
+                s.text,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (s.done) NoveloColors.TextMuted else NoveloColors.Text,
+                textDecoration = if (s.done) TextDecoration.LineThrough else null,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val due = remember(e.dueAt, e.dueHasTime) { com.villamediana.novelo.ui.components.Dates.due(e) }
+            Text(
+                listOfNotNull(e.title, due).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = NoveloColors.TextFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

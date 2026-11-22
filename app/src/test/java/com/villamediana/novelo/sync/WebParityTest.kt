@@ -168,6 +168,8 @@ class WebParityTest {
 ```""",
                     """<think>pensando</think>{"reply":"Achei.","period":{"from":"2026-11-10","to":"2026-11-10"}}""",
                     "não é JSON",
+                    // "show" (1.83.2): items whole and steps alone, in order; the items' ids once each.
+                    """{"reply":"x","show":[7,{"id":"#1","step":"assinatura"},{"id":2,"steps":["a",""]},"#4",{"step":"sem id"},12.7,7]}""",
                 )
                 for (a in answers) {
                     val p = Brain.parse(a)
