@@ -117,6 +117,42 @@ object StepsShown : kotlinx.serialization.json.JsonTransformingSerializer<Map<St
     }
 }
 
+/**
+ * What answers, in its order ("show", 1.83.2): a whole item (12, "12") or one step of a task alone ({"id": 12, "step":
+ * "…"}, or several: "steps": […]). Anything else is left out — never a reason for the whole answer to be lost.
+ */
+object ShowRefs : kotlinx.serialization.json.JsonTransformingSerializer<List<ShowRef>>(kotlinx.serialization.builtins.ListSerializer(ShowRef.serializer())) {
+    override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement {
+        fun id(e: kotlinx.serialization.json.JsonElement?): Long? {
+            val p = e as? kotlinx.serialization.json.JsonPrimitive ?: return null
+            if (p is kotlinx.serialization.json.JsonNull) return null
+            val t = p.content.trim().removePrefix("#")
+            return if (p.isString) t.takeIf { DIGITS.matches(it) }?.toLongOrNull() else t.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+        }
+        fun ref(id: Long, step: String? = null) = kotlinx.serialization.json.JsonObject(
+            buildMap { put("id", kotlinx.serialization.json.JsonPrimitive(id)); if (step != null) put("step", kotlinx.serialization.json.JsonPrimitive(step)) },
+        )
+        val items = (element as? kotlinx.serialization.json.JsonArray) ?: if (element is kotlinx.serialization.json.JsonNull) kotlinx.serialization.json.JsonArray(emptyList()) else kotlinx.serialization.json.JsonArray(listOf(element))
+        return kotlinx.serialization.json.JsonArray(
+            items.flatMap { e ->
+                if (e is kotlinx.serialization.json.JsonObject) {
+                    val n = id(e["id"]) ?: return@flatMap emptyList()
+                    val one = (e["step"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                    val many = (e["steps"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
+                    val steps = listOfNotNull(one) + many
+                    if (steps.isEmpty()) listOf(ref(n)) else steps.map { ref(n, it) }
+                } else listOfNotNull(id(e)?.let { ref(it) })
+            },
+        )
+    }
+
+    private val DIGITS = Regex("""-?\d+""")
+}
+
+/** One thing an answer shows: an item whole ([step] null), or one step of a task, alone. */
+@Serializable
+data class ShowRef(val id: Long, val step: String? = null)
+
 /** The same for ids ("show": 12). */
 object Longs : kotlinx.serialization.json.JsonTransformingSerializer<List<Long>>(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<Long>())) {
     override fun transformDeserialize(element: kotlinx.serialization.json.JsonElement) = oneOrMany(element)
@@ -158,8 +194,8 @@ data class Plan(
     @Serializable(with = Strings::class) val search: List<String> = emptyList(),
     /** …and/or a stretch of days to look at ("o que fiz ontem", "o que vence semana que vem"). */
     val period: Period? = null,
-    /** Entries that answer a question, to show. */
-    @Serializable(with = Longs::class) val show: List<Long> = emptyList(),
+    /** What answers a question, to show, in its order: items whole, or steps of tasks alone (1.83.2). */
+    @SerialName("show") @Serializable(with = ShowRefs::class) val shownRefs: List<ShowRef> = emptyList(),
     /** Under each task shown, only these of its steps (by their words); a task not here shows none. */
     @SerialName("show_steps") @Serializable(with = StepsShown::class) val showStepsByKey: Map<String, List<String>> = emptyMap(),
     /** Photos that answer a question (foto#N → N), to show. */
@@ -173,6 +209,9 @@ data class Plan(
     /** Medicines made, changed, taken or taken off (the Remédios tab). */
     val meds: List<MedAsk> = emptyList(),
 ) {
+    /** The items it shows (whole or by some of their steps), each once, in order. */
+    val show: List<Long> get() = shownRefs.map { it.id }.distinct()
+
     /** [showStepsByKey] by id. */
     val showSteps: Map<Long, List<String>> get() = showStepsByKey.mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v.map(String::trim).filter(String::isNotEmpty) } }.toMap()
 
@@ -332,7 +371,7 @@ Ela também pode:
   Se a notícia vem num relato do dia dela, o relato inteiro vai também pro diário.
 - dar notícia de um remédio (mudou a dose ou o horário, acabou, parou, tomou ou deu a dose de agora): mude o remédio de REMÉDIOS pelo id em "meds".
 - corrigir, completar ou desfazer o que acabou de falar, ou se referir ao que acabou de falar: o item está em ÚLTIMAS COISAS GUARDADAS e em ANTES DISSO (a última conversa); mexa nele pelo id em "update" (ou apague com "delete": true) em vez de criar outro. ANTES DISSO serve só pra entender a que ela se refere: o que está ali já foi guardado — nunca crie de novo nem leve de novo pro diário.
-- perguntar alguma coisa (quando falou de algo, qual era uma senha, como está um projeto, o que ela devia fazer): responda em "reply" usando só o que está no contexto. Pergunta não cria item. A resposta basta: não mostre de onde ela saiu. "show" (ids dos itens), "show_photos" (foto#N) e "show_meds" (remédio#N) são só pra quando os próprios itens são a resposta e ela vai querer vê-los, marcá-los ou abri-los — ela pede pra ver, mostrar ou listar ("me mostra", "quais são", "o que tenho pra hoje", "quais tarefas eu devia fazer") ou pede uma foto. Mostre todos os que respondem, e só eles: deixe de fora o que não tem a ver com a pergunta, mas não corte o que responde só pra lista ficar curta. O mais importante primeiro. Quando ela pergunta o que fazer, o que adiantar ou o que não pode esquecer, pense no tempo que cada coisa leva: uma etapa ainda sem data de uma tarefa que tem data — mesmo que a data esteja a semanas — e que pede antecedência (encomendar, reservar, comprar, agendar, pedir a alguém) está entre as primeiras a mostrar. As tarefas em "show" aparecem pra ela numa lista pra marcar ali mesmo; de cada uma, as etapas que respondem ao que ela perguntou (as que vale fazer ou adiantar agora) vão em "show_steps": {"id": ["o texto exato da etapa", …]} — quando a resposta é uma etapa, a tarefa vai em "show" e a etapa em "show_steps". Na "reply" não repita os títulos nem as etapas: diga só o porquê, em uma ou duas frases curtas.
+- perguntar alguma coisa (quando falou de algo, qual era uma senha, como está um projeto, o que ela devia fazer): responda em "reply" usando só o que está no contexto. Pergunta não cria item. A resposta basta: não mostre de onde ela saiu. "show" (ids dos itens), "show_photos" (foto#N) e "show_meds" (remédio#N) são só pra quando os próprios itens são a resposta e ela vai querer vê-los, marcá-los ou abri-los — ela pede pra ver, mostrar ou listar ("me mostra", "quais são", "o que tenho pra hoje", "quais tarefas eu devia fazer") ou pede uma foto. Mostre todos os que respondem, e só eles: deixe de fora o que não tem a ver com a pergunta, mas não corte o que responde só pra lista ficar curta. O mais importante primeiro. Quando ela pergunta o que fazer, o que adiantar ou o que não pode esquecer, pense no tempo que cada coisa leva: uma etapa ainda sem data de uma tarefa que tem data — mesmo que a data esteja a semanas — e que pede antecedência (encomendar, reservar, comprar, agendar, pedir a alguém) está entre as primeiras a mostrar. O que vai em "show" aparece pra ela numa lista pra marcar ali mesmo, na ordem que você der, e você escolhe o que responde melhor: o id de um item inteiro; ou só uma etapa de uma tarefa, sozinha — {"id": 12, "step": "o texto exato da etapa"} — quando é a etapa que importa e a tarefa inteira não acrescenta (aí ela aparece pequena embaixo da etapa, só pra situar). Uma tarefa mostrada inteira pode trazer embaixo as etapas que respondem, em "show_steps": {"id": ["o texto exato da etapa", …]}; sem elas, aparece sem etapas. Na "reply" não repita os títulos nem as etapas: diga só o porquê, em uma ou duas frases curtas.
 - pedir pra organizar o dia ou montar uma lista do que fazer ("cria uma lista pra eu me organizar", "organiza meu dia", "coloca essas pra hoje"): a aba Hoje do app já é essa lista. Escolha as tarefas (as que ela disse; as de ANTES DISSO quando ela fala delas — "essas", "cria uma aí"; ou as mais urgentes), ponha cada uma no Hoje com "today": true pelo id em "update" — o prazo dela continua o mesmo: nunca mude o "due" pra isso — e mostre-as em "show". Não crie uma tarefa nem uma nota com a lista.
 
 Como preencher:

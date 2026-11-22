@@ -619,9 +619,10 @@ private fun AnswerView(
             }
             Spacer(Modifier.height(14.dp))
             val byId = entries.associateBy { it.id }
-            // What answers, to tick right there: shown as a list (a task changed for it too — put in Hoje — is in the list, not a card).
-            val listed = s.shown.distinct().mapNotNull(byId::get)
-            val inList = listed.map { it.id }.toSet()
+            // What answers, to tick right there: shown as a list (a task changed for it too — put in Hoje — is in the list, not a card),
+            // in the answer's order: items whole, or steps alone (1.83.2; an answer from before: its items whole).
+            val refs = s.shownRefs.ifEmpty { s.shown.distinct().map { com.villamediana.novelo.mind.ShowRef(it) } }.filter { it.id in byId }
+            val inList = refs.map { it.id }.toSet()
             var i = 0
             s.outcomes.filter { it.action != Outcome.DELETED && it.entryId !in inList }.forEach { o ->
                 val e = byId[o.entryId] ?: return@forEach
@@ -655,10 +656,10 @@ private fun AnswerView(
                     AppearingCard(i++) { com.villamediana.novelo.ui.meds.MedCard(m, now, onClick = { onOpenMed(m.id) }, taken = taken.filter { it.medId == m.id }.map { it.at }.toSet()) }
                 }
             }
-            if (listed.isNotEmpty()) AppearingCard(i++) {
+            if (refs.isNotEmpty()) AppearingCard(i++) {
                 val keep = com.villamediana.novelo.NoveloApplication.graph
                 AnswerList(
-                    listed, onOpen = onOpen, onToggle = onTick, onToggleStep = onToggleStep, steps = s.shownSteps,
+                    refs, byId, onOpen = onOpen, onToggle = onTick, onToggleStep = onToggleStep, steps = s.shownSteps,
                     onMyDay = { e, on -> keep.scope.launch { keep.library.setMyDay(e.id, on) } },
                 )
             }

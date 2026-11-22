@@ -1551,4 +1551,20 @@ class KeeperAndMindTest {
         val again = mind(FakeEars(""), FakeThinker(ArrayDeque()))
         assertEquals(mapOf(party to listOf("Pedir o bolo")), (withTimeout(5_000) { again.state.first { it is MindState.Answer } } as MindState.Answer).shownSteps)
     }
+
+    @Test
+    fun aStepCanBeShownAloneAndComesBackSo() = runBlocking {
+        val party = db.entries().insert(Entry(kind = "task", title = "Festa", status = "todo", steps = Steps.write(listOf(com.villamediana.novelo.data.Step("convidar"), com.villamediana.novelo.data.Step("pedir o bolo"))), createdAt = now, updatedAt = now))
+        val trip = db.entries().insert(Entry(kind = "task", title = "Viagem", status = "todo", createdAt = now, updatedAt = now))
+        // The step alone first, then a task whole; a step of a task also shown whole goes under it, not alone.
+        val m = mind(FakeEars(""), FakeThinker(ArrayDeque(listOf("""{"reply":"Isso primeiro.","show":[{"id":$party,"step":"pedir o bolo"},$trip,{"id":$trip,"step":"x"},{"id":999,"step":"y"}]}"""))))
+        m.write("o que eu adianto?")
+        val a = answered(m)
+        assertEquals(listOf(ShowRef(party, "pedir o bolo"), ShowRef(trip)), a.shownRefs)
+        assertEquals(mapOf(trip to listOf("x")), a.shownSteps)
+        assertEquals(listOf(party, trip), a.shown)
+        withTimeout(10_000) { while (!m.idle) kotlinx.coroutines.delay(20) }
+        val again = mind(FakeEars(""), FakeThinker(ArrayDeque()))
+        assertEquals(a.shownRefs, (withTimeout(5_000) { again.state.first { it is MindState.Answer } } as MindState.Answer).shownRefs)
+    }
 }
