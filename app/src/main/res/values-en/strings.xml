@@ -120,6 +120,7 @@
     <string name="tab_links">Connections</string>
     <string name="search_kept">Search what you kept</string>
     <string name="clear">Clear</string>
+    <string name="section_upcoming">Next days</string>
     <string name="section_doing">In progress</string>
     <string name="section_late">Late</string>
     <string name="section_for_today">For today</string>
@@ -581,4 +582,13 @@
     <string name="redo_now">now</string>
     <string name="redo_failed">I couldn\'t change the type. It stayed as it was.</string>
     <string name="redo_gone">That item is gone.</string>
+    <string name="advice_title">Worth doing soon</string>
+    <string name="advice_hide_all">Hide for today</string>
+    <string name="advice_hide">Hide</string>
+    <string name="settings_advice">Suggestions in Today</string>
+    <string name="settings_advice_line">Novelo points out in Today what is worth doing early so it does not hold up your plans. One look a day.</string>
+    <string name="today_chip">Today</string>
+    <string name="today_chip_on">In Today</string>
+    <string name="today_add">Add to Today</string>
+    <string name="today_remove">Remove from Today</string>
 </resources>

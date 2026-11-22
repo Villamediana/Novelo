@@ -82,7 +82,15 @@ data class Entry(
      * like [doneTimes]. Not done, not late, never rung: as if that time weren't there.
      */
     @androidx.room.ColumnInfo(defaultValue = "[]") val skippedTimes: String = "[]",
+    /**
+     * Put in Hoje for that day ("Hoje" by hand or "organiza meu dia", 1.83; the start of that day, ms) — its due
+     * day untouched. A day after, it simply isn't there any more (not late).
+     */
+    val myDay: Long? = null,
 ) {
+    /** In Hoje today by hand (see [myDay]). */
+    fun inMyDay(dayStart: Long, dayEnd: Long): Boolean = myDay != null && myDay >= dayStart && myDay < dayEnd
+
     val kindEnum: Kind get() = Kind.of(kind) ?: Kind.NOTE
     val statusEnum: Status? get() = Status.of(status)
     val isOpenTask: Boolean get() = kindEnum == Kind.TASK && statusEnum != Status.DONE
@@ -139,6 +147,8 @@ data class Capture(
      */
     val redoOf: Long? = null,
     val redoAs: String? = null,
+    /** The steps the answer showed under each task it listed ({"12": ["…"]}): only those, not all (1.83). */
+    @ColumnInfo(defaultValue = "{}") val shownSteps: String = "{}",
 ) {
     companion object {
         const val RECORDED = "recorded"

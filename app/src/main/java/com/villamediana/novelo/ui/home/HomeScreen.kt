@@ -609,7 +609,8 @@ private fun AnswerView(
                 Said(s.said, maxLines = 12)
             }
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (s.said.isNotBlank()) {
+                // "O que você disse" goes with what was made or changed from it; a question answered doesn't need it (1.83).
+                if (s.said.isNotBlank() && s.outcomes.any { it.action != Outcome.DELETED }) {
                     QuietWord(if (showSaid) t(R.string.hide) else if (s.photo) t(R.string.said_photo_low) else if (s.typed) t(R.string.said_typed_low) else t(R.string.said_spoken_low)) { showSaid = !showSaid }
                 }
                 Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onDismiss).semantics { contentDescription = t(R.string.close) }, contentAlignment = Alignment.Center) {
@@ -654,7 +655,13 @@ private fun AnswerView(
                     AppearingCard(i++) { com.villamediana.novelo.ui.meds.MedCard(m, now, onClick = { onOpenMed(m.id) }, taken = taken.filter { it.medId == m.id }.map { it.at }.toSet()) }
                 }
             }
-            if (listed.isNotEmpty()) AppearingCard(i++) { AnswerList(listed, onOpen = onOpen, onToggle = onTick, onToggleStep = onToggleStep) }
+            if (listed.isNotEmpty()) AppearingCard(i++) {
+                val keep = com.villamediana.novelo.NoveloApplication.graph
+                AnswerList(
+                    listed, onOpen = onOpen, onToggle = onTick, onToggleStep = onToggleStep, steps = s.shownSteps,
+                    onMyDay = { e, on -> keep.scope.launch { keep.library.setMyDay(e.id, on) } },
+                )
+            }
             // The photos that answer, in the order Novelo gave them; a tap opens them big.
             if (s.photos.isNotEmpty()) {
                 val kept by remember { com.villamediana.novelo.NoveloApplication.graph.library.allPhotos() }.collectAsState(initial = emptyList())
@@ -789,12 +796,15 @@ private val BAR_ICON = 44.dp
 
 /** Open tasks due today or late, and reminders still to come today — a task that repeats, each of its times not done up to tonight. */
 fun todayCount(entries: List<Entry>, zone: ZoneId = ZoneId.systemDefault(), now: Long = System.currentTimeMillis()): Int {
+    val start = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
     val end = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
     return entries.sumOf { e ->
         when {
             e.kindEnum != Kind.TASK || e.statusEnum == Status.DONE -> 0
             com.villamediana.novelo.remind.Repeat.repeats(e) -> com.villamediana.novelo.remind.Repeat.timesOf(e, end, zone).count { !it.second }
             (e.dueAt != null && e.dueAt < end) || (e.remindAt != null && e.remindAt < end) -> 1
+            // Put in Hoje today by hand (1.83).
+            e.inMyDay(start, end) -> 1
             else -> 0
         }
     }

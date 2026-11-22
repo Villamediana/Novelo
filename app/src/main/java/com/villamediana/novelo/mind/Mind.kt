@@ -62,6 +62,8 @@ sealed interface MindState {
         val meds: List<Long> = emptyList(),
         /** Medicines that answer a question. */
         val shownMeds: List<Long> = emptyList(),
+        /** Under each task shown, only these of its steps (1.83: not all of them); a task not here shows none. */
+        val shownSteps: Map<Long, List<String>> = emptyMap(),
     ) : MindState
 
     data class Problem(val captureId: Long?, val need: Need?, val message: String, val said: String? = null) : MindState
@@ -769,7 +771,7 @@ class Mind(
         if (last.reply.isNullOrBlank() && outcomes.none { it.action != Outcome.DELETED } && shown.isEmpty()) return
         val answer = MindState.Answer(
             last.id, if (last.source == Capture.FILE || last.redoOf != null) "" else last.transcript.orEmpty(), last.reply.orEmpty(), outcomes, shown,
-            photo = last.source == "photo", typed = last.source == Capture.TEXT, photos = longs(last.shownPhotos),
+            photo = last.source == "photo", typed = last.source == Capture.TEXT, photos = longs(last.shownPhotos), shownSteps = stepsOf(last.shownSteps),
         )
         _state.compareAndSet(MindState.Idle, answer)
     }
@@ -977,6 +979,7 @@ class Mind(
             runCatching { reminders.sync(result.touched) }
             if (result.medsChanged) runCatching { reminders.syncMeds() }
             val shown = plan.show.distinct().filter { db.entries().get(it) != null }
+            val shownSteps = plan.showSteps.filterKeys { it in shown }
             val shownPhotos = plan.showPhotos.distinct().filter { p -> p != id && db.captures().get(p)?.let { it.source == "photo" && it.imagePath != null } == true }
             val shownMeds = plan.showMeds.distinct().filter { it !in result.meds && db.meds().get(it) != null }
             // The recording goes, unless the model saw its sound is what she wants kept.
@@ -990,13 +993,14 @@ class Mind(
                     outcomes = ids.encodeToString(ListSerializer(Outcome.serializer()), result.outcomes),
                     shown = ids.encodeToString(ListSerializer(Long.serializer()), shown),
                     shownPhotos = ids.encodeToString(ListSerializer(Long.serializer()), shownPhotos),
+                    shownSteps = stepsJson(shownSteps),
                     audioPath = if (keep) c.audioPath else null,
                     sound = keep,
                 ),
             )
             if (!keep) c.audioPath?.let { File(it).delete() }
             // A file sent alone: nothing was said (its name isn't words of hers).
-            say(MindState.Answer(id, if (file) "" else said, plan.reply, result.outcomes, shown, photo, typed, shownPhotos, meds = result.meds, shownMeds = shownMeds))
+            say(MindState.Answer(id, if (file) "" else said, plan.reply, result.outcomes, shown, photo, typed, shownPhotos, meds = result.meds, shownMeds = shownMeds, shownSteps = shownSteps))
         } catch (e: NotReady) {
             // Already written in (what failed came after): it stays done, never to be written in again.
             if (c.state == Capture.DONE) return
@@ -1119,6 +1123,7 @@ class Mind(
         if (result.medsChanged) runCatching { reminders.syncMeds() }
         val mineIds = pics.map { it.id }.toSet()
         val shown = plan.show.distinct().filter { db.entries().get(it) != null }
+        val shownSteps = plan.showSteps.filterKeys { it in shown }
         val shownPhotos = plan.showPhotos.distinct().filter { p -> p !in mineIds && db.captures().get(p)?.let { it.source == "photo" && it.imagePath != null } == true }
         val shownMeds = plan.showMeds.distinct().filter { it !in result.meds && db.meds().get(it) != null }
         // The newest keeps what the answer showed too (the next turn of the conversation looks back at it).
@@ -1127,10 +1132,11 @@ class Mind(
                 now.copy(
                     shown = ids.encodeToString(ListSerializer(Long.serializer()), shown),
                     shownPhotos = ids.encodeToString(ListSerializer(Long.serializer()), shownPhotos),
+                    shownSteps = stepsJson(shownSteps),
                 ).also { db.captures().update(it) },
             )
         }
-        say(MindState.Answer(id, "", plan.reply, result.outcomes, shown, photo = true, photos = shownPhotos, meds = result.meds, shownMeds = shownMeds))
+        say(MindState.Answer(id, "", plan.reply, result.outcomes, shown, photo = true, photos = shownPhotos, meds = result.meds, shownMeds = shownMeds, shownSteps = shownSteps))
     }
 
     /** The model made nothing where she chose: the item stays as it was (the transaction is undone). */
@@ -1192,6 +1198,14 @@ class Mind(
         val e = db.entries().get(home) ?: return
         if (was.captureId != null && e.captureId != was.captureId) db.entries().update(e.copy(captureId = was.captureId))
     }
+
+    /** The steps shown under each task, as kept with the capture ({"12": ["…"]}). */
+    private fun stepsJson(m: Map<Long, List<String>>): String =
+        ids.encodeToString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), ListSerializer(String.serializer())), m.mapKeys { it.key.toString() })
+
+    private fun stepsOf(text: String): Map<Long, List<String>> = runCatching {
+        ids.decodeFromString(kotlinx.serialization.builtins.MapSerializer(String.serializer(), ListSerializer(String.serializer())), text).mapNotNull { (k, v) -> k.toLongOrNull()?.let { it to v } }.toMap()
+    }.getOrDefault(emptyMap())
 
     /** What a photo shows, said by Omni on the phone; null when it can't say. */
     private suspend fun look(f: File): String? {

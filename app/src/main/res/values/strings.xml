@@ -120,6 +120,7 @@
     <string name="tab_links">Conexões</string>
     <string name="search_kept">Buscar no que você guardou</string>
     <string name="clear">Limpar</string>
+    <string name="section_upcoming">Próximos dias</string>
     <string name="section_doing">Em andamento</string>
     <string name="section_late">Atrasadas</string>
     <string name="section_for_today">Pra hoje</string>
@@ -581,4 +582,13 @@
     <string name="redo_now">agora</string>
     <string name="redo_failed">Não consegui mudar o tipo. Ficou como estava.</string>
     <string name="redo_gone">Esse item não existe mais.</string>
+    <string name="advice_title">Vale adiantar</string>
+    <string name="advice_hide_all">Ocultar por hoje</string>
+    <string name="advice_hide">Ocultar</string>
+    <string name="settings_advice">Sugestões no Hoje</string>
+    <string name="settings_advice_line">O Novelo aponta no Hoje o que vale adiantar pra não atrapalhar seus planos. Uma olhada por dia.</string>
+    <string name="today_chip">Hoje</string>
+    <string name="today_chip_on">No Hoje</string>
+    <string name="today_add">Pôr no Hoje</string>
+    <string name="today_remove">Tirar do Hoje</string>
 </resources>

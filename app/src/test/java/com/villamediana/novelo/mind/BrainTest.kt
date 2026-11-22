@@ -185,4 +185,16 @@ class BrainTest {
         assertTrue(Steps.same("orçamento", "pedir orçamento pro fornecedor"))
         assertFalse(Steps.same("ligar", "pagar"))
     }
+
+    /** "show_steps" (1.83): only the steps that matter under each task shown, however the model writes them. */
+    @Test
+    fun theStepsToShowAreReadHoweverTheyCome() {
+        assertEquals(mapOf(12L to listOf("pedir o bolo"), 15L to listOf("a", "b")), Brain.parse("""{"reply":"x","show":[12,15],"show_steps":{"12":"pedir o bolo","#15":["a"," b ",""]}}""")!!.showSteps)
+        assertEquals(mapOf(12L to listOf("a")), Brain.parse("""{"reply":"x","show_steps":[{"id":12,"steps":["a"]},{"steps":["sem id"]}]}""")!!.showSteps)
+        assertEquals(emptyMap<Long, List<String>>(), Brain.parse("""{"reply":"x","show_steps":"nada"}""")!!.showSteps)
+        // "today": in Hoje without touching the day.
+        val p = Brain.parse("""{"update":[{"id":7,"today":true}],"create":[{"kind":"task","title":"Ligar","today":"true"}]}""")!!
+        assertEquals(true, p.update.single().today)
+        assertEquals(true, p.create.single().today)
+    }
 }

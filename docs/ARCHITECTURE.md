@@ -49,6 +49,40 @@ Se a API recusa o pedido (400/415/422), `Thinking` tenta de novo sem a imagem e 
 `response_format`. Lembrete que venceu com o celular desligado toca quando ele liga; tarefa feita
 perde o lembrete.
 
+## Hoje que olha adiante, "Vale adiantar" e "Hoje" à mão (1.83.0, 2026-11-22)
+
+Pedidos do Miguel depois da 1.82.0: o Hoje mostrar também os próximos dias e apontar o que vale adiantar (o que,
+sem data, pode travar algo que tem data), de um jeito leve e econômico; a lista da resposta trazer só o que
+importa; um botão pra pôr uma tarefa no Hoje; "o que você disse" só quando algo foi feito; as costuras.
+
+- **Próximos dias** (`sectionsFor`, `UPCOMING_DAYS` = 3): o que vence ou lembra de amanhã a daqui a 3 dias, o mais
+  perto primeiro; não a que se repete (estaria todo dia). Fica antes de "Feitas hoje"; uma em andamento que está aí
+  não repete em "Em andamento". O mesmo em `sections.js` (`WebParityTest`: o Hoje de agora e o de um dia antes).
+- **Vale adiantar** (`mind/Advice.kt`, `Advisor`; `ui/library/Advice.kt`): no topo do Hoje, até 3 dicas do modelo
+  que pensa — a tarefa ou uma etapa dela (com as palavras dela) e o porquê em poucas palavras. Ele vê o idioma, o
+  momento e as tarefas abertas (`Brain.line`, sem as que se repetem). Econômico: pergunta quando o Hoje abre e o
+  dia ainda não tem resposta; de novo só se as tarefas mudaram, 3 h depois da última, até 3 vezes por dia; a
+  tentativa conta antes de ir (uma falha não vira uma chamada a cada abertura). Sem rede ou sem inteligência
+  pronta: nada. Marcar ali marca a etapa (ou a tarefa); × oculta uma, "Ocultar por hoje" todas — até amanhã. Ajustes
+  › Abas › "Sugestões no Hoje" desliga (`advice`). Guardado em SharedPreferences `advice` (o dia, a marca das
+  tarefas, as dicas, as ocultas).
+- **"Hoje" à mão** (`entries.myDay`, banco v20): a tarefa vai pro Hoje deste dia ("Ao longo do dia", e conta no
+  número do Hoje) **sem mudar o prazo**; no dia seguinte só não está mais (não atrasa). Chip "Hoje"/"No Hoje"
+  (`MyDayChip`) na lista da resposta e na página da tarefa (só pra quem não está no Hoje pelas datas). O modelo usa
+  `"today": true/false` (`create`/`update`) — o "organiza meu dia" da 1.82 mudava o `due` pra hoje, o que tirava
+  a data de verdade (um aniversário em dezembro virava "hoje"). A linha do contexto diz `· no Hoje`.
+- **Lista da resposta mais esperta**: o prompt pede poucas tarefas, as que respondem, e em `show_steps`
+  (`{"id": ["etapa"]}`, lido de vários jeitos por `StepsShown`) só as etapas que importam; a tarefa sem elas aparece
+  sem etapas. Guardado em `captures.shownSteps` (v20) e trazido de volta com a resposta. Os cartões da lista e
+  das dicas têm a costura.
+- **Resposta**: "o que você disse" só quando algo foi criado ou mudado; o primeiro parágrafo só fica maior quando
+  é curto (≤ 100); o prompt pede uma ou duas frases e não supor gênero na reply ("ela" é só o jeito de falar da
+  pessoa nas instruções).
+- Testes: `AdviceTest`, `TodayTimesTest` (próximos dias, Hoje à mão), `BrainTest` (`show_steps`, `today`),
+  `KeeperAndMindTest` (o prazo fica; só as etapas escolhidas, de volta ao abrir), `ScreensTest`
+  (`hojeLooksAheadAndPointsToWhatIsWorthDoingSoon`, print `99`; a resposta com a etapa escolhida e o chip),
+  `WebParityTest`.
+
 ## Salvar sozinho, nada em dobro, respostas pra marcar e mudar o tipo (1.82.0, 2026-11-22)
 
 Pedido do Miguel: salvar e editar sozinho em todo o app (sem botão de salvar nem aviso de "salvo"), uns bugs

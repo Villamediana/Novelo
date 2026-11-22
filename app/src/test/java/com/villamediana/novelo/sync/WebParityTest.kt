@@ -75,7 +75,7 @@ class WebParityTest {
     private fun pair(p: Pair<Long, Boolean>?): JsonElement = p?.let { buildJsonArray { add(JsonPrimitive(it.first)); add(JsonPrimitive(it.second)) } } ?: JsonNull
 
     private fun entries(): List<Entry> = listOf(
-        Entry(id = 1, kind = "task", title = "Fechar contrato da torre de Campinas", body = "Falta a assinatura do proprietário e a planta atualizada.", status = "doing", steps = """[{"text":"pedir planta","done":true},{"text":"assinatura"}]""", dueAt = now + 2 * day, dueHasTime = false, createdAt = now - 3 * day, updatedAt = now - day, category = "Trabalho", checkInAt = now + day),
+        Entry(id = 1, kind = "task", title = "Fechar contrato da torre de Campinas", body = "Falta a assinatura do proprietário e a planta atualizada.", status = "doing", steps = """[{"text":"pedir planta","done":true},{"text":"assinatura"}]""", dueAt = now + 2 * day, dueHasTime = false, createdAt = now - 3 * day, updatedAt = now - day, category = "Trabalho", checkInAt = now + day, myDay = com.villamediana.novelo.mind.DayDiary.bounds(now, sp).first),
         Entry(id = 2, kind = "task", title = "Pagar o IPVA", status = "todo", remindAt = now + 3 * 3_600_000, createdAt = now - day, updatedAt = now - day, category = "Casa"),
         Entry(id = 3, kind = "note", title = "Senha do wifi", body = "girassol", sensitive = true, createdAt = now - 5 * day, updatedAt = now - 5 * day),
         Entry(
@@ -204,6 +204,8 @@ class WebParityTest {
                     """{"reply":"ok","create":[{"kind":"task","title":"Comprar pão","steps":["ir à padaria"],"photos":[1]},{"kind":"task","title":"comprar pão!","steps":["pagar","ir a padaria"],"entities":[{"name":"Padaria","type":"place"}]},{"kind":"task","title":"Mandar o relatório","steps":["revisar","enviar"],"body":"Pro chefe, em PDF.","remind_at":"2026-11-12T09:00","category":"Casa"}]}""",
                     // Another day than the open one's, or a task that repeats: a task of its own.
                     """{"reply":"ok","create":[{"kind":"task","title":"Mandar o relatório","due":"2026-11-20"},{"kind":"task","title":"Comida dos meninos","remind_at":"2026-11-12T10:00"}]}""",
+                    // In Hoje by hand ("today", 1.83): in and out, the due day untouched; a new one born there.
+                    """{"reply":"ok","update":[{"id":7,"today":true},{"id":1,"today":false}],"create":[{"kind":"task","title":"Ligar pra Ana","today":true},{"kind":"note","title":"Nota não vai pro Hoje","today":true}]}""",
                     // Photos of two days ago, sent alone: a diary made of them is that day's, not today's.
                     """{"reply":"ok","create":[{"kind":"diary","title":"Passeio no parque","body":"Fomos ao parque."}]}""",
                 )
@@ -250,6 +252,12 @@ class WebParityTest {
             put("today", buildJsonObject {
                 putJsonArray("sections") {
                     sectionsFor(Filter.TODAY, all, false, sp, now).forEach { (label, items) ->
+                        add(buildJsonObject { put("label", label); putJsonArray("ids") { items.forEach { add(JsonPrimitive("${it.id}@${it.remindAt}")) } } })
+                    }
+                }
+                // A day before: Próximos dias has what comes in the next three (1.82), and what was put in Hoje today isn't that day's.
+                putJsonArray("dayBefore") {
+                    sectionsFor(Filter.TODAY, all, false, sp, now - day).forEach { (label, items) ->
                         add(buildJsonObject { put("label", label); putJsonArray("ids") { items.forEach { add(JsonPrimitive("${it.id}@${it.remindAt}")) } } })
                     }
                 }

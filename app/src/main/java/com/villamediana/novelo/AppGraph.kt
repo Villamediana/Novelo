@@ -115,6 +115,11 @@ class AppGraph(context: Context) {
     /** Who thinks (the Novelo's intelligence or her API): for what she says, and for putting tasks in categories. */
     val thinking: Thinking by lazy { Thinking(settings, api, engine, localModel, server) }
 
+    /** Hoje › "Vale adiantar": what is worth doing soon, pointed to by the model that thinks (a look a day). */
+    val advisor: com.villamediana.novelo.mind.Advisor by lazy {
+        com.villamediana.novelo.mind.Advisor(db, thinking, appContext.getSharedPreferences("advice", Context.MODE_PRIVATE), on = { settings.now.value.advice }, online = net::online)
+    }
+
     /** The open tasks with no category go into one when the app starts. */
     val organizer: com.villamediana.novelo.mind.Organizer by lazy { com.villamediana.novelo.mind.Organizer(db, thinking) }
 

@@ -6,6 +6,7 @@ import com.villamediana.novelo.meds.Doses
 import com.villamediana.novelo.remind.Repeat
 import com.villamediana.novelo.ui.Filter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -124,5 +125,35 @@ class TodayTimesTest {
         // "Agora": the 14:00 not taken yet (an hour ago); taken, the next one is "próximo".
         assertEquals(at(today, 14), focusOf(list, emptySet(), now))
         assertEquals(at(today, 16, 30) + 12_000, focusOf(list, setOf(1L to at(today, 14)), now))
+    }
+
+    /** Próximos dias (1.82): what is due or reminds tomorrow and the two days after, the soonest first; not further, not one that repeats. */
+    @Test
+    fun theNextDaysAreThereToo() {
+        val rule = Repeat(Repeat.DAY, time = "08:00", times = listOf("08:00"))
+        val all = listOf(
+            task(1, "Depois de amanhã", due = at(today.plusDays(2), 0), dueHasTime = false),
+            task(2, "Amanhã às 9", due = at(today.plusDays(1), 9)),
+            task(3, "Lembrete em 3 dias", remind = at(today.plusDays(3), 10)),
+            task(4, "Em 4 dias", due = at(today.plusDays(4), 0), dueHasTime = false),
+            task(5, "Todo dia", remind = at(today.plusDays(1), 8)).copy(repeat = Repeat.write(rule), occursFrom = at(today, 8)),
+            task(6, "Hoje às 18", due = at(today, 18)),
+            task(7, "Em andamento, amanhã", due = at(today.plusDays(1), 0), dueHasTime = false).copy(status = "doing"),
+        )
+        val s = sectionsFor(Filter.TODAY, all, showDone = false, zone = zone, now = now).toMap()
+        assertEquals(listOf(7L, 2L, 1L, 3L), s["Próximos dias"]!!.map { it.id })
+        // Shown there, not again in Em andamento.
+        assertEquals(emptyList<Long>(), s["Em andamento"]!!.map { it.id })
+        assertEquals(listOf(6L), s["Pra hoje"]!!.map { it.id })
+    }
+
+    /** "Hoje" by hand (1.83): in Ao longo do dia today whatever its day — and not the next day. */
+    @Test
+    fun putInHojeByHandIsTheDays() {
+        val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val all = listOf(task(1, "Aniversário", due = at(today.plusDays(20), 0), dueHasTime = false).copy(myDay = start))
+        assertEquals(listOf(1L), sectionsFor(Filter.TODAY, all, showDone = false, zone = zone, now = now).toMap()["Ao longo do dia"]!!.map { it.id })
+        val tomorrow = sectionsFor(Filter.TODAY, all, showDone = false, zone = zone, now = at(today.plusDays(1), 10)).toMap()
+        assertTrue(tomorrow.values.none { list -> list.any { it.id == 1L } })
     }
 }

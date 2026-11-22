@@ -578,6 +578,12 @@ private fun DatesBlock(e: Entry, onDue: (Long?, Boolean) -> Unit, onRemind: (Lon
             onClear = { onRemind(null, null, null) },
         )
         if (onAddStep != null) DateChip(icon = NoveloIcons.Steps, label = null, name = t(R.string.steps), onClick = onAddStep, onClear = {})
+        // "Hoje" by hand (1.83): a task not in Hoje by its dates goes there today, its due day untouched.
+        val now = System.currentTimeMillis()
+        if (e.isOpenTask && (e.myDay != null || !com.villamediana.novelo.ui.home.inHojeByDate(e, now, zone))) {
+            val keep = com.villamediana.novelo.NoveloApplication.graph
+            com.villamediana.novelo.ui.home.MyDayChip(e, now, zone, { x, on -> keep.scope.launch { keep.library.setMyDay(x.id, on) } }, Modifier.align(Alignment.CenterVertically))
+        }
     }
     e.checkInAt?.takeIf { it > System.currentTimeMillis() && e.isOpenTask }?.let {
         Spacer(Modifier.height(8.dp))
