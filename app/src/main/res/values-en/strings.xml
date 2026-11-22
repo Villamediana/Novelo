@@ -104,7 +104,6 @@
     <string name="steps_count">Steps · %1$d/%2$d</string>
     <string name="step_remove">Remove step</string>
     <string name="step_new">New step</string>
-    <string name="step_add">Add step</string>
     <string name="due">Due</string>
     <string name="reminder">Reminder</string>
     <string name="checkin_will_ask">Novelo will ask how it\'s going %1$s.</string>
@@ -395,7 +394,6 @@
     <string name="repeat_month">Every month</string>
     <string name="reminder_day">Day</string>
     <string name="reminder_time">Time</string>
-    <string name="reminder_save">Save</string>
     <string name="reminder_remove">Remove reminder</string>
     <string name="step_edit">Rewrite</string>
     <!-- Quem ouve (1.55) -->
@@ -577,4 +575,10 @@
     <string name="web_linked_hint">Novelo is open on %1$s. You can write there.</string>
     <!-- A skipped time of a repeating task (1.81; the swipe is paused since 1.81.1): its page says so and a tap brings it back. -->
     <string name="time_skipped">skipped</string>
+    <string name="redo">Change type</string>
+    <string name="redo_title">This should be…</string>
+    <string name="redo_line">Novelo organizes it again, there. What was here goes along.</string>
+    <string name="redo_now">now</string>
+    <string name="redo_failed">I couldn\'t change the type. It stayed as it was.</string>
+    <string name="redo_gone">That item is gone.</string>
 </resources>

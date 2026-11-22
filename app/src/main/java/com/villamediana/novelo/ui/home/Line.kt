@@ -59,6 +59,7 @@ import com.villamediana.novelo.mind.MindState
 import com.villamediana.novelo.mind.Stage
 import com.villamediana.novelo.mind.Waiting
 import com.villamediana.novelo.settings.t
+import com.villamediana.novelo.settings.tn
 import com.villamediana.novelo.ui.components.IconAction
 import com.villamediana.novelo.ui.components.NoveloIcons
 import com.villamediana.novelo.ui.components.groupShape
@@ -103,8 +104,9 @@ internal fun LineTray(
                 going = going?.takeIf { it.captureId == w.id },
                 shape = groupShape(i, line.size, outer = 20.dp),
                 onStop = onStop,
-                onRetry = { onRetry(w.id) },
-                onDiscard = { onDiscard(w.id) },
+                // A row of photos that go together stands for all of them.
+                onRetry = { w.ids.forEach(onRetry) },
+                onDiscard = { w.ids.forEach(onDiscard) },
                 onSettings = onSettings,
                 modifier = Modifier.animateItem(),
             )
@@ -132,7 +134,7 @@ internal fun LineRow(
     val working = w.where == Waiting.Where.GOING
     // The words: as they are heard while it is heard, what she said otherwise.
     val words = when {
-        w.kind == Waiting.Kind.PHOTO -> t(R.string.line_photo)
+        w.kind == Waiting.Kind.PHOTO -> if (w.ids.size > 1) tn(R.plurals.photos, w.ids.size) else t(R.string.line_photo)
         working && going?.stage == Stage.HEARING && going.text.isNotBlank() -> tail(going.text, 90)
         // (What is going through knows its words before the line reads them again.)
         else -> w.text.trim().ifEmpty { going?.text?.trim().orEmpty().takeIf { w.kind != Waiting.Kind.FILE }.orEmpty() }

@@ -293,13 +293,20 @@ fun LibraryScreen(nav: Nav, screen: Screen.Library) {
                 focus = focus,
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
+            // One tap, one: a second tap before the page opens makes nothing (two empty ones, one left behind).
+            var making by remember { mutableStateOf(false) }
+            fun make(what: suspend () -> Screen) {
+                if (making) return
+                making = true
+                scope.launch { try { nav.go(what()) } finally { making = false } }
+            }
             if (makes != null && !searching) {
                 QuietIcon(NoveloIcons.Plus, t(when (makes) { Kind.TASK -> R.string.new_task; Kind.NOTE -> R.string.new_note; else -> R.string.new_diary }), {
-                    scope.launch { nav.go(Screen.Entry(graph.library.create(makes))) }
+                    make { Screen.Entry(graph.library.create(makes)) }
                 }, alpha = 0.55f)
             }
             if (makesMed && !searching) {
-                QuietIcon(NoveloIcons.Plus, t(R.string.new_med), { scope.launch { nav.go(Screen.Med(graph.library.newMed())) } }, alpha = 0.55f)
+                QuietIcon(NoveloIcons.Plus, t(R.string.new_med), { make { Screen.Med(graph.library.newMed()) } }, alpha = 0.55f)
             }
         }
 

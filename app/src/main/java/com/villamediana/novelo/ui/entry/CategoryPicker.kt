@@ -1,5 +1,9 @@
 package com.villamediana.novelo.ui.entry
 
+import androidx.compose.ui.focus.onFocusChanged
+
+import androidx.compose.ui.focus.focusRequester
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -94,17 +98,28 @@ private fun CategorySheet(id: Long, current: String?, onDismiss: () -> Unit) {
         scope.launch { lib.setCategory(id, name) }
         onDismiss()
     }
-    NoveloSheet(onDismissRequest = onDismiss) {
+    // Kept as written, no button: a new name goes when she is done with it (the keyboard's action, another
+    // field, the sheet let go). Never letter by letter: half a name could join another category for good.
+    fun keepRename() {
+        val from = renaming ?: return
+        val to = renamed.trim()
+        renaming = null
+        if (to.isNotEmpty() && to != from) scope.launch { lib.renameCategory(from, to) }
+    }
+    fun keepMade(): Boolean {
+        val name = made.trim()
+        made = ""
+        if (name.isEmpty()) return false
+        scope.launch { lib.setCategory(id, name) }
+        return true
+    }
+    NoveloSheet(onDismissRequest = { keepRename(); keepMade(); onDismiss() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(t(R.string.category), style = MaterialTheme.typography.headlineSmall, color = NoveloColors.Text, modifier = Modifier.padding(bottom = 10.dp))
             names.forEachIndexed { i, n ->
                 if (renaming == n) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { NameField(renamed, { renamed = it }, n, onDone = { scope.launch { lib.renameCategory(n, renamed) }; renaming = null }, tag = "category-rename") }
-                        IconAction(NoveloIcons.Check, t(R.string.ok), {
-                            scope.launch { lib.renameCategory(n, renamed) }
-                            renaming = null
-                        }, modifier = Modifier.padding(start = 8.dp), primary = true)
+                        Box(Modifier.weight(1f)) { NameField(renamed, { renamed = it }, n, onDone = ::keepRename, tag = "category-rename", focused = true) }
                     }
                 } else {
                     Row(
@@ -121,22 +136,24 @@ private fun CategorySheet(id: Long, current: String?, onDismiss: () -> Unit) {
                         Spacer(Modifier.width(12.dp))
                         Text(n, style = MaterialTheme.typography.titleMedium, color = if (n == current) NoveloColors.Accent else NoveloColors.Text, modifier = Modifier.weight(1f))
                         if (n == current) Icon(NoveloIcons.Check, null, tint = NoveloColors.Accent, modifier = Modifier.size(18.dp))
-                        QuietIcon(NoveloIcons.Pencil, t(R.string.category_rename), { renaming = n; renamed = n }, alpha = 0.45f, size = 44.dp)
+                        QuietIcon(NoveloIcons.Pencil, t(R.string.category_rename), { keepRename(); renaming = n; renamed = n }, alpha = 0.45f, size = 44.dp)
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
             // A new one: written, and the task goes in it.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { NameField(made, { made = it }, t(R.string.category_new), onDone = { if (made.isNotBlank()) choose(made) }, tag = "category-new") }
-                if (made.isNotBlank()) IconAction(NoveloIcons.Check, t(R.string.ok), { choose(made) }, modifier = Modifier.padding(start = 8.dp), primary = true)
+                Box(Modifier.weight(1f)) { NameField(made, { made = it }, t(R.string.category_new), onDone = { if (keepMade()) onDismiss() }, tag = "category-new") }
             }
         }
     }
 }
 
 @Composable
-private fun NameField(value: String, onChange: (String) -> Unit, hint: String, onDone: () -> Unit, tag: String) {
+private fun NameField(value: String, onChange: (String) -> Unit, hint: String, onDone: () -> Unit, tag: String, focused: Boolean = false) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (focused) androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    var had by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(NoveloColors.Surface2).padding(horizontal = 16.dp, vertical = 14.dp)) {
         if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = NoveloColors.TextFaint)
         BasicTextField(
@@ -147,7 +164,12 @@ private fun NameField(value: String, onChange: (String) -> Unit, hint: String, o
             cursorBrush = SolidColor(NoveloColors.Accent),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier.fillMaxWidth().testTag(tag),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                // Leaving the field is being done with it.
+                .onFocusChanged { f -> if (f.isFocused) had = true else if (had) { had = false; onDone() } }
+                .testTag(tag),
         )
     }
 }

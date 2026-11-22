@@ -143,7 +143,8 @@ class WebParityTest {
             val all = entries()
             val meds = listOf(med)
             val taken = listOf(MedTaken(1, Doses.slots(med, now - day, now, sp).last(), now - 60_000))
-            val before = Before(now - 600_000, "lembra de pagar o IPVA", "Lembrete pra pagar o IPVA às 17h.", items = listOf(all[1] to "criado"))
+            // What it showed her last time (the list she may now put in Hoje), the answer in lines.
+            val before = Before(now - 600_000, "lembra de pagar o IPVA", "Lembrete pra pagar o IPVA às 17h.\n- e o relatório está atrasado", items = listOf(all[1] to "criado"), shown = listOf(all[6], all[3], all[1]))
             val photos = listOf(Photo(40, "/x", now - day, "recibo do mercado", "Total R\$ 32,00"))
             val files = listOf(FileSeen("contrato.pdf", "application/pdf", 230_000, "", "contrato de aluguel"))
             val open = all.filter { it.isOpenTask }.sortedWith(compareBy<Entry> { if (it.dueAt == null) 1 else 0 }.thenBy { it.dueAt ?: 0 }.thenByDescending { it.createdAt })
@@ -155,7 +156,8 @@ class WebParityTest {
                 putJsonArray("taken") { taken.forEach { add(json.encodeToJsonElement(it)) } }
                 putJsonArray("hits") { hits.forEach { add(JsonPrimitive(it.id)) } }
                 put("text", Brain.context("preciso ligar pro Pedro sobre o contrato da torre", now, sp, open, hits, null, live.take(5), typed = true, diary = Brain.todaysDiary(all, now, sp), photos = photos, before = before, files = files, categories = com.villamediana.novelo.data.Categories.inUse(all), meds = meds, taken = taken))
-                put("lookup", Brain.context("o que eu fiz ontem?", now, sp, open, hits, null, live.take(5), looked = "de 2026-11-10 a 2026-11-10", typed = true, diary = Brain.todaysDiary(all, now, sp), categories = com.villamediana.novelo.data.Categories.inUse(all), meds = meds, taken = taken))
+                put("redo", Brain.context("Ideias pro aniversário da Ana\nPiquenique no parque", now, sp, open, hits, null, live.take(5), typed = true, diary = Brain.todaysDiary(all, now, sp), categories = com.villamediana.novelo.data.Categories.inUse(all), meds = meds, taken = taken, redo = com.villamediana.novelo.mind.Redo("task", all[3], "tive umas ideias pro aniversário da Ana")))
+                put("lookup", Brain.context("o que eu fiz ontem?", now, sp, open, hits, null, live.take(5), looked = "de 2026-11-10 a 2026-11-10", typed = true, diary = Brain.todaysDiary(all, now, sp), categories = com.villamediana.novelo.data.Categories.inUse(all), meds = meds, taken = taken, lang = "Español"))
             })
 
             // Reading the model's answers.
@@ -198,7 +200,15 @@ class WebParityTest {
                     """{"reply":"ok","create":[{"kind":"note","title":"Viagem pra Floripa","body":"Vamos de 3 a 7 de dezembro, ficando num hotel perto da praia da Joaquina. O carro a gente aluga no aeroporto, que sai mais barato que levar o nosso.\n\nPreciso ver se o hotel aceita cachorro, porque o Cooper vai junto, e comprar protetor solar e um guarda-sol novo antes.","summary":"- Datas: 3 a 7 de dezembro\n- Hotel: perto da praia da Joaquina\n**Carro:** alugar no aeroporto\n- datas: 3 a 7 de dezembro\n3. Levar: protetor solar e guarda-sol"},{"kind":"note","title":"Placa do carro","body":"ABC1D23","summary":["Placa: ABC1D23","Cor: prata"]},{"kind":"task","title":"Reservar o hotel","summary":["a","b"]}],"update":[{"id":4,"append":"A Ana prefere bolo de chocolate.","summary":[{"assunto":"Festa","pontos":["piquenique no parque","sábado de manhã"]},{"tema":"Bolo","texto":"de chocolate"},"Se chover: o salão do prédio"]},{"id":1,"append":"Mais uma coisa.","summary":["a","b"]}]}""",
                     """{"reply":"ok","update":[{"id":4,"append":"Mais uma coisa."},{"id":3,"summary":["Senha: girassol"]}]}""",
                     """{"reply":"ok","update":[{"id":4,"body":"Desisti do piquenique, vamos só jantar fora."}]}""",
+                    // The same task twice in one answer: one, with the steps of both; one just like an open task: that one, told more.
+                    """{"reply":"ok","create":[{"kind":"task","title":"Comprar pão","steps":["ir à padaria"],"photos":[1]},{"kind":"task","title":"comprar pão!","steps":["pagar","ir a padaria"],"entities":[{"name":"Padaria","type":"place"}]},{"kind":"task","title":"Mandar o relatório","steps":["revisar","enviar"],"body":"Pro chefe, em PDF.","remind_at":"2026-11-12T09:00","category":"Casa"}]}""",
+                    // Another day than the open one's, or a task that repeats: a task of its own.
+                    """{"reply":"ok","create":[{"kind":"task","title":"Mandar o relatório","due":"2026-11-20"},{"kind":"task","title":"Comida dos meninos","remind_at":"2026-11-12T10:00"}]}""",
+                    // Photos of two days ago, sent alone: a diary made of them is that day's, not today's.
+                    """{"reply":"ok","create":[{"kind":"diary","title":"Passeio no parque","body":"Fomos ao parque."}]}""",
                 )
+                // When the diary's photos were taken (null: now), one per plan.
+                val diaryAts = mapOf(plans.last() to now - 2 * day)
                 for (planText in plans) {
                     db.clearAllTables()
                     // Each case from the same start: new rows numbered from the ones there, as on the page (AUTOINCREMENT remembers).
@@ -209,9 +219,11 @@ class WebParityTest {
                     db.graph().insertTopic(Topic(1, "Pedro", "pedro", "person"))
                     db.graph().tie(EntryTopic(1, 1))
                     val plan = Brain.parse(planText)!!
-                    val result = Keeper(db, zone = { sp }, clock = { now }, alarmByDefault = { true }).apply(plan, captureId = 99, saidAt = now - 5_000)
+                    val diaryAt = diaryAts[planText]
+                    val result = Keeper(db, zone = { sp }, clock = { now }, alarmByDefault = { true }).apply(plan, captureId = 99, saidAt = now - 5_000, sentPhotos = listOf(40L), diaryAt = diaryAt)
                     add(buildJsonObject {
                         put("plan", planText)
+                        put("diaryAt", diaryAt?.let { JsonPrimitive(it) } ?: JsonNull)
                         putJsonArray("entries") { db.entries().all().sortedBy { it.id }.forEach { add(row(it)) } }
                         putJsonArray("meds") { db.meds().all().sortedBy { it.id }.forEach { add(row(it)) } }
                         putJsonArray("taken") { db.meds().allTaken().sortedWith(compareBy({ it.medId }, { it.at })).forEach { add(json.encodeToJsonElement(it)) } }

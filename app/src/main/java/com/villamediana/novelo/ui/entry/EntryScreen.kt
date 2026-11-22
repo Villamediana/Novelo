@@ -1,6 +1,9 @@
 package com.villamediana.novelo.ui.entry
 
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import com.villamediana.novelo.ui.lock.screen
 
@@ -142,6 +145,8 @@ fun EntryScreen(nav: Nav, id: Long) {
         if (!need) then() else scope.launch { if (Unlock.ask(activity!!)) then() }
     }
     var menu by remember { mutableStateOf(false) }
+    // "Mudar o tipo": the model organizes it again where she says; the new one takes its place (1.82).
+    var redoing by remember { mutableStateOf(false) }
     // Deleting asks once more, saying what goes with it (the photos and files that live only in it).
     var askDelete by remember { mutableStateOf(false) }
     if (askDelete) {
@@ -185,12 +190,24 @@ fun EntryScreen(nav: Nav, id: Long) {
                             else MenuAction(NoveloIcons.Lock, t(R.string.mark_sensitive), "menu-sensitive") { scope.launch { lib.setSensitive(e.id, true) } },
                         )
                     }
+                    add(MenuAction(NoveloIcons.Retry, t(R.string.redo), "menu-redo") { withLock(false) { redoing = true } })
                     add(MenuAction(NoveloIcons.Trash, t(R.string.delete), "menu-delete", danger = true) { withLock(false) { askDelete = true } })
                 }
                 ItemMenu(expanded = menu, onDismiss = { menu = false }, actions = actions, offset = DpOffset((-8).dp, 0.dp))
             }
         }
 
+        if (redoing) RedoSheet(
+            kind,
+            onPick = { to ->
+                redoing = false
+                // What is on the page goes as it is now (kept first), then the line takes it; she sees it go on the main screen.
+                val (t0, b0) = title to body
+                graph.scope.launch { lib.edit(e.id, t0, b0); graph.mind.reclassify(e.id, to) }
+                nav.home()
+            },
+            onDismiss = { redoing = false },
+        )
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
             val diary = kind == Kind.DIARY
             // The diary's day written by hand; the rest says what it is and when it was kept.
@@ -284,21 +301,23 @@ fun EntryScreen(nav: Nav, id: Long) {
             }
 
             if (kind == Kind.TASK && (hasSteps || addingStep)) {
+                // On the app's own scope: leaving the page never loses what was just written (it is kept as she goes).
+                val keep = graph.scope
                 StepsBlock(
                     e,
                     focusNew = addingStep && !hasSteps,
-                    onToggle = { i -> scope.launch { lib.toggleStep(e.id, i) } },
-                    onAdd = { t -> scope.launch { lib.addStep(e.id, t) } },
-                    onRemove = { i -> scope.launch { lib.removeStep(e.id, i) } },
-                    onMove = { from, to -> scope.launch { lib.moveStep(e.id, from, to) } },
-                    onEdit = { i, text -> scope.launch { lib.editStep(e.id, i, text) } },
+                    onToggle = { i -> keep.launch { lib.toggleStep(e.id, i) } },
+                    onAdd = { t -> keep.launch { lib.addStep(e.id, t) } },
+                    onRemove = { i -> keep.launch { lib.removeStep(e.id, i) } },
+                    onMove = { from, to -> keep.launch { lib.moveStep(e.id, from, to) } },
+                    onEdit = { i, text -> keep.launch { lib.editStep(e.id, i, text) } },
                 )
             }
 
             DatesBlock(
                 e,
-                onDue = { at, t -> scope.launch { lib.setDue(e.id, at, t) } },
-                onRemind = { at, rule, alarm -> scope.launch { lib.setReminder(e.id, at, rule, alarm) } },
+                onDue = { at, t -> graph.scope.launch { lib.setDue(e.id, at, t) } },
+                onRemind = { at, rule, alarm -> graph.scope.launch { lib.setReminder(e.id, at, rule, alarm) } },
                 onAddStep = if (kind == Kind.TASK && !hasSteps && !addingStep) ({ addingStep = true }) else null,
             )
 
@@ -358,10 +377,28 @@ private const val MISSED_SHOWN = 3
 @Composable
 private fun StepsBlock(e: Entry, focusNew: Boolean, onToggle: (Int) -> Unit, onAdd: (String) -> Unit, onRemove: (Int) -> Unit, onMove: (Int, Int) -> Unit = { _, _ -> }, onEdit: (Int, String) -> Unit = { _, _ -> }) {
     val steps = remember(e.steps) { Steps.read(e.steps) }
-    var adding by remember { mutableStateOf("") }
+    var adding by remember(e.id) { mutableStateOf("") }
     val newStep = remember { FocusRequester() }
     LaunchedEffect(focusNew) { if (focusNew) runCatching { newStep.requestFocus() } }
     val haptics = LocalHapticFeedback.current
+    // A new step is kept as it is written (no button, no Enter needed): the first pause makes it, the next ones
+    // write it again; emptied, it goes. [pending]: its place among the steps while it is still being written
+    // (it shows in the field, not twice in the list); Enter closes it and starts the next one.
+    var pending by remember(e.id) { mutableStateOf<Int?>(null) }
+    var saved by remember(e.id) { mutableStateOf("") }
+    val stepCount by androidx.compose.runtime.rememberUpdatedState(steps.size)
+    fun keep(text: String) {
+        val t = text.trim()
+        val at = pending
+        when {
+            t.isEmpty() -> if (at != null) { onRemove(at); pending = null; saved = "" }
+            at == null -> { pending = stepCount; saved = t; onAdd(t) }
+            t != saved -> { saved = t; onEdit(at, t) }
+        }
+    }
+    LaunchedEffect(adding) { delay(STEP_PAUSE_MS); keep(adding) }
+    val latest by androidx.compose.runtime.rememberUpdatedState(adding)
+    DisposableEffect(e.id) { onDispose { keep(latest) } }
     SectionLabel(if (steps.isEmpty()) t(R.string.steps) else t(R.string.steps_count, steps.count { it.done }, steps.size))
     if (steps.isNotEmpty()) {
         val frac = steps.count { it.done }.toFloat() / steps.size
@@ -370,16 +407,18 @@ private fun StepsBlock(e: Entry, focusNew: Boolean, onToggle: (Int) -> Unit, onA
         }
         Spacer(Modifier.height(6.dp))
     }
-    // The circle ticks it; holding it drags it to another place; a tap on the words writes them again
-    // (left empty, the step goes).
+    // The circle ticks it; holding it drags it to another place; a tap on the words writes them again right
+    // where the finger was (left empty, the step goes).
     var editing by remember(e.id) { mutableStateOf<Int?>(null) }
-    val indexed = remember(steps) { steps.mapIndexed { i, s -> i to s } }
+    var editingAt by remember(e.id) { mutableStateOf(0) }
+    val indexed = remember(steps, pending) { steps.mapIndexed { i, s -> i to s }.filter { (i, _) -> i != pending } }
     sh.calvin.reorderable.ReorderableColumn(
         list = indexed,
-        onSettle = { from, to -> if (from != to) onMove(from, to) },
+        onSettle = { from, to -> if (from != to) onMove(indexed[from].first, indexed[to].first) },
         onMove = { haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) },
     ) { _, (i, s), dragging ->
-        androidx.compose.runtime.key(i, s.text) {
+        // By its place only: a step written again (as she types) stays the same row, the cursor where it is.
+        androidx.compose.runtime.key(i) {
             ReorderableItem {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -392,18 +431,35 @@ private fun StepsBlock(e: Entry, focusNew: Boolean, onToggle: (Int) -> Unit, onA
                 ) {
                     CheckCircle(s.done, NoveloColors.Accent, onClick = { onToggle(i) }, size = 20.dp)
                     if (editing == i) {
-                        StepEditor(s.text, onDone = { text -> editing = null; if (text.isBlank()) onRemove(i) else if (text.trim() != s.text) onEdit(i, text.trim()) })
+                        StepEditor(
+                            s.text, editingAt,
+                            onChange = { text -> if (text.isNotBlank() && text.trim() != s.text) onEdit(i, text.trim()) },
+                            onDone = { text -> editing = null; if (text.isBlank()) onRemove(i) else if (text.trim() != s.text) onEdit(i, text.trim()) },
+                        )
                     } else {
+                        var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                        val edit = t(R.string.step_edit)
                         Text(
                             s.text,
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (s.done) NoveloColors.TextMuted else NoveloColors.Text,
                             textDecoration = if (s.done) TextDecoration.LineThrough else null,
+                            onTextLayout = { layout = it },
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable(onClickLabel = t(R.string.step_edit)) { editing = i }
-                                .semantics { contentDescription = s.text + " · " + t(R.string.step_move) }
-                                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp),
+                                .pointerInput(i, s.text) {
+                                    detectTapGestures { at ->
+                                        // Where the finger was, in the words (the padding around them counted out).
+                                        val inText = at - androidx.compose.ui.geometry.Offset(STEP_PAD_START.toPx(), STEP_PAD_V.toPx())
+                                        editingAt = layout?.getOffsetForPosition(inText)?.coerceIn(0, s.text.length) ?: s.text.length
+                                        editing = i
+                                    }
+                                }
+                                .semantics {
+                                    contentDescription = s.text + " · " + t(R.string.step_move)
+                                    onClick(label = edit) { editingAt = s.text.length; editing = i; true }
+                                }
+                                .padding(start = STEP_PAD_START, top = STEP_PAD_V, bottom = STEP_PAD_V),
                         )
                     }
                 }
@@ -415,32 +471,46 @@ private fun StepsBlock(e: Entry, focusNew: Boolean, onToggle: (Int) -> Unit, onA
         Spacer(Modifier.width(14.dp))
         Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
             if (adding.isEmpty()) Text(t(R.string.step_new), style = MaterialTheme.typography.bodyLarge, color = NoveloColors.TextFaint)
+            var had by remember { mutableStateOf(false) }
             BasicTextField(
                 value = adding,
                 onValueChange = { v ->
-                    if (v.endsWith("\n")) { onAdd(v.trim()); adding = "" } else adding = v
+                    // Enter: this one is done, and the next one starts here.
+                    if (v.endsWith("\n")) { keep(v); pending = null; saved = ""; adding = "" } else adding = v
                 },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = NoveloColors.Text),
                 cursorBrush = SolidColor(NoveloColors.Accent),
-                modifier = Modifier.fillMaxWidth().focusRequester(newStep),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(newStep)
+                    // Leaving the field keeps what is in it at once.
+                    .onFocusChanged { f -> if (f.isFocused) had = true else if (had) keep(adding) }
+                    .testTag("step-new"),
             )
-        }
-        if (adding.isNotBlank()) {
-            IconAction(NoveloIcons.Check, t(R.string.step_add), { onAdd(adding); adding = "" }, primary = true, size = 36.dp)
         }
     }
 }
 
-/** A step's words, written again in place: done with the keyboard's action or when it loses the focus. */
+/** How long a pause in the writing is before it is kept. */
+private const val STEP_PAUSE_MS = 600L
+private val STEP_PAD_START = 10.dp
+private val STEP_PAD_V = 8.dp
+
+/**
+ * A step's words, written again in place, the cursor where she tapped ([at]): kept as she writes
+ * ([onChange], a beat after each pause), done with the keyboard's action or when it loses the focus.
+ */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.StepEditor(text: String, onDone: (String) -> Unit) {
-    var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))) }
+private fun androidx.compose.foundation.layout.RowScope.StepEditor(text: String, at: Int, onChange: (String) -> Unit, onDone: (String) -> Unit) {
+    var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(at.coerceIn(0, text.length)))) }
     val focus = remember { FocusRequester() }
     var had by remember { mutableStateOf(false) }
     // Once: the keyboard's action closes it, and the focus it then loses must not say it again.
     var finished by remember { mutableStateOf(false) }
     val finish: (String) -> Unit = { text -> if (!finished) { finished = true; onDone(text) } }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(value.text) { delay(STEP_PAUSE_MS); if (!finished) onChange(value.text) }
     BasicTextField(
         value = value,
         onValueChange = { v -> if (v.text.endsWith("\n")) finish(v.text.trim()) else value = v },
@@ -451,7 +521,7 @@ private fun androidx.compose.foundation.layout.RowScope.StepEditor(text: String,
         singleLine = true,
         modifier = Modifier
             .weight(1f)
-            .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = STEP_PAD_START, top = STEP_PAD_V, bottom = STEP_PAD_V)
             .focusRequester(focus)
             .onFocusChanged { f -> if (f.isFocused) had = true else if (had) finish(value.text) }
             .testTag("step-editor"),
@@ -463,7 +533,8 @@ private fun DatesBlock(e: Entry, onDue: (Long?, Boolean) -> Unit, onRemind: (Lon
     var setting by remember(e.id) { mutableStateOf(false) }
     if (setting) ReminderSheet(
         e,
-        onSave = { at, rule, alarm -> setting = false; onRemind(at, rule, alarm) },
+        // Kept as it is set: the sheet stays open until she lets it go.
+        onSave = { at, rule, alarm -> onRemind(at, rule, alarm) },
         onRemove = { setting = false; onRemind(null, null, null) },
         onDismiss = { setting = false },
     )

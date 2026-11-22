@@ -8,6 +8,7 @@ import com.villamediana.novelo.data.Entry
 import com.villamediana.novelo.data.NoveloDatabase
 import com.villamediana.novelo.data.Outcome
 import com.villamediana.novelo.data.Status
+import com.villamediana.novelo.settings.t
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
@@ -552,18 +553,63 @@ class KeeperAndMindTest {
     }
 
     @Test
-    fun theAnswerLeavesTheScreenByItselfUnlessSheIsReadingIt() = runBlocking {
-        val m = mind(FakeEars("x"), FakeThinker(ArrayDeque(listOf("""{"reply":"Anotei."}"""))), answerFor = 1_500)
+    fun theAnswerStaysUntilClosedAndComesBackWhenTheAppOpensAgain() = runBlocking {
+        val m = mind(FakeEars("x"), FakeThinker(ArrayDeque(listOf("""{"reply":"Anotei."}"""))), answerFor = 500)
         m.write("comprar pão")
-        answered(m)
-        // A touch on it starts its time again: still there after the first 1.5 s…
-        kotlinx.coroutines.delay(1_000)
-        m.reading()
-        kotlinx.coroutines.delay(1_000)
+        val a = answered(m)
+        // It doesn't go by itself (1.82: 30 s was too little)…
+        kotlinx.coroutines.delay(1_500)
         assertTrue("${m.state.value}", m.state.value is MindState.Answer)
-        // …and gone by itself after that (an app opened later starts clean).
-        withTimeout(5_000) { m.state.first { it == MindState.Idle } }
+        // …and the app opened again (a new Mind) still has it.
+        val again = mind(FakeEars("x"), FakeThinker(ArrayDeque()))
+        assertEquals(a.captureId, (withTimeout(5_000) { again.state.first { it is MindState.Answer } } as MindState.Answer).captureId)
+        // Closed by hand, it stays closed.
+        again.dismiss()
+        val third = mind(FakeEars("x"), FakeThinker(ArrayDeque()), answerFor = 500)
+        kotlinx.coroutines.delay(500)
+        assertEquals(MindState.Idle, third.state.value)
+        // A word that asks nothing of her still goes by itself.
+        third.problem("Não ouvi nada.")
+        withTimeout(5_000) { third.state.first { it == MindState.Idle } }
         Unit
+    }
+
+    @Test
+    fun anItemPutInTheWrongPlaceIsOrganizedAgainWhereSheChose() = runBlocking {
+        val said = db.captures().insert(Capture(createdAt = now - 60_000, source = Capture.TEXT, transcript = "trocar o pneu do carro essa semana", state = Capture.DONE))
+        val note = db.entries().insert(Entry(kind = "note", title = "Trocar o pneu", body = "Do carro, essa semana.", captureId = said, createdAt = now - 60_000, updatedAt = now - 60_000))
+        db.captures().update(db.captures().get(said)!!.copy(outcomes = """[{"entryId":$note,"action":"created","photos":true}]"""))
+        val photo = db.captures().insert(Capture(createdAt = now - 60_000, source = "photo", imagePath = tmp.newFile("pneu.jpg").path, state = Capture.DONE, partOf = said))
+        // The model writes it as a note again: where she chose wins.
+        val thinker = FakeThinker(ArrayDeque(listOf("""{"reply":"Virou tarefa.","create":[{"kind":"note","title":"Trocar o pneu do carro","steps":["ver o preço","levar na borracharia"]}]}""")))
+        val m = mind(FakeEars(""), thinker)
+        m.reclassify(note, "task")
+        val a = answered(m)
+        assertEquals("Virou tarefa.", a.reply)
+        assertNull(db.entries().get(note))
+        val task = db.entries().all().single()
+        assertEquals(com.villamediana.novelo.data.Kind.TASK, task.kindEnum)
+        assertEquals(listOf("ver o preço", "levar na borracharia"), Steps.read(task.steps).map { it.text })
+        // What she said back then and the photo she sent are the new one's.
+        assertEquals(said, task.captureId)
+        assertEquals(listOf(photo), com.villamediana.novelo.data.Attached.photosOf(task.id, db.backup().captures()).map { it.id })
+        val prompt = thinker.prompts.single()
+        assertTrue(prompt, prompt.contains("ELA ESCOLHEU ONDE ISTO VAI: tarefa") && prompt.contains("O QUE ELA DISSE NA HORA (só pra entender): \"trocar o pneu do carro essa semana\""))
+        assertTrue(prompt, prompt.trimEnd().endsWith("O ITEM, COMO ESTÁ ESCRITO:\n\"Trocar o pneu\nDo carro, essa semana.\""))
+        // The item leaving isn't in the context (the model mustn't change it instead).
+        assertTrue(prompt, !prompt.contains("#$note "))
+    }
+
+    @Test
+    fun nothingMadeWhereSheChoseLeavesTheItemAsItWas() = runBlocking {
+        val note = db.entries().insert(Entry(kind = "note", title = "Trocar o pneu", createdAt = now - 60_000, updatedAt = now - 60_000))
+        val m = mind(FakeEars(""), FakeThinker(ArrayDeque(listOf("""{"reply":"Hm."}"""))))
+        m.reclassify(note, "med")
+        val p = withTimeout(10_000) { m.told.first { it is MindState.Problem } } as MindState.Problem
+        assertEquals(t(com.villamediana.novelo.R.string.redo_failed), p.message)
+        assertEquals("Trocar o pneu", db.entries().get(note)!!.title)
+        withTimeout(10_000) { while (!m.idle) kotlinx.coroutines.delay(20) }
+        assertTrue(db.captures().unfinished().isEmpty())
     }
 
     @Test
@@ -1388,5 +1434,94 @@ class KeeperAndMindTest {
         assertTrue(asked.contains("hay algún número de reparos"))
         val prompt = thinker.prompts.single()
         assertTrue(prompt, prompt.contains("LEMBRANÇAS QUE PODEM TER A VER:") && prompt.contains("Telefone do encanador"))
+    }
+
+    // ------------------------------------------------------------------ 1.82: nothing twice, the right day, the line
+
+    @Test
+    fun photosOfAnotherDaySentAloneLeaveOneDiaryThatDay() = runBlocking {
+        // The model wrote a diary of last week's photos (in Spanish): it is last week's one diary, not a second one today.
+        val made = """{"reply":"Guardé.","create":[{"kind":"diary","title":"Paseo en Ubatuba","body":"Fuimos a la playa."}]}"""
+        val thinker = FakeThinker(ArrayDeque(listOf(made)))
+        val m = mind(FakeEars(""), thinker, photos = ReadsText("Ubatuba"))
+        val lastWeek = LocalDateTime.of(2026, 11, 4, 16, 20).atZone(zone).toInstant().toEpochMilli()
+        m.photos(listOf(tmp.newFile("p1.jpg") to lastWeek - 60_000, tmp.newFile("p2.jpg") to lastWeek))
+        answered(m)
+        withTimeout(10_000) { while (!m.idle || db.captures().unfinished().isNotEmpty()) kotlinx.coroutines.delay(20) }
+        val thatDay = DayDiary.bounds(lastWeek, zone)
+        val today = DayDiary.bounds(now, zone)
+        assertEquals(listOf("Paseo en Ubatuba"), db.entries().diariesBetween(thatDay.first, thatDay.last).map { it.title })
+        assertTrue(db.entries().diariesBetween(today.first, today.last).isEmpty())
+        // The model is told the app's language, for when she says nothing.
+        assertTrue(thinker.prompts.single(), thinker.prompts.single().startsWith("IDIOMA DO APP: Português\n"))
+    }
+
+    @Test
+    fun photosGoingTogetherAreOneRowInTheLine() = runBlocking {
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val thinker = object : Thinker {
+            override suspend fun seesImages() = false
+            override suspend fun answer(system: String, user: String, image: ByteArray?): String { go.await(); return """{"reply":"Guardei."}""" }
+        }
+        val m = mind(FakeEars(""), thinker, photos = ReadsText("foto"))
+        val files = (1..9).map { tmp.newFile("g$it.jpg") to now - (10 - it) * 1000L }
+        m.photos(files)
+        // Nine photos picked together: one row ("9 fotos") going, not a row each under it.
+        val row = withTimeout(10_000) { m.line.first { it.size == 1 && it.single().ids.size == 9 && it.single().where == Waiting.Where.GOING } }.single()
+        assertEquals(Waiting.Kind.PHOTO, row.kind)
+        go.complete(Unit)
+        withTimeout(10_000) { m.line.first { it.isEmpty() } }
+        Unit
+    }
+
+    @Test
+    fun theSameWordsSentTwiceAtOnceAreOne() = runBlocking {
+        val thinker = FakeThinker(ArrayDeque(listOf("""{"reply":"Anotei.","create":[{"kind":"task","title":"Comprar pão"}]}""", """{"reply":"de novo","create":[{"kind":"task","title":"Comprar pão de novo"}]}""")))
+        val m = mind(FakeEars(""), thinker)
+        m.write("comprar pão")
+        m.write("comprar pão ")
+        answered(m)
+        withTimeout(10_000) { while (!m.idle) kotlinx.coroutines.delay(20) }
+        assertEquals(1, db.backup().captures().size)
+        assertEquals(listOf("Comprar pão"), db.entries().all().map { it.title })
+    }
+
+    @Test
+    fun aTaskSaidAgainIsTheOpenOneToldMore() = runBlocking {
+        val open = db.entries().insert(Entry(kind = "task", title = "Comprar pão", status = "todo", steps = """[{"text":"ir à padaria"}]""", createdAt = now - 60_000, updatedAt = now - 60_000))
+        val r = keeper().apply(Brain.parse("""{"reply":"ok","create":[{"kind":"task","title":"comprar pão","steps":["ir a padaria","pagar"]},{"kind":"task","title":"Comprar Pão","body":"o integral"}]}""")!!, captureId = null)
+        assertEquals(listOf(Outcome(open, Outcome.UPDATED)), r.outcomes)
+        val e = db.entries().all().single()
+        assertEquals(listOf("ir à padaria", "pagar"), Steps.read(e.steps).map { it.text })
+        assertEquals("o integral", e.body)
+        // Said with a day it had none of: that day is its own now; said with another day, it is a task of its own.
+        keeper().apply(Brain.parse("""{"create":[{"kind":"task","title":"Comprar pão","due":"2026-11-20"}]}""")!!, captureId = null)
+        assertEquals(1, db.entries().all().size)
+        keeper().apply(Brain.parse("""{"create":[{"kind":"task","title":"Comprar pão","due":"2026-11-25"}]}""")!!, captureId = null)
+        assertEquals(2, db.entries().all().size)
+    }
+
+    @Test
+    fun whatTheAnswerShowedIsWhatEssasMeansAndHojeIsTheList() = runBlocking {
+        val a = db.entries().insert(Entry(kind = "task", title = "Pagar a luz", status = "todo", createdAt = now - 5 * 86_400_000L, updatedAt = now - 5 * 86_400_000L))
+        val b = db.entries().insert(Entry(kind = "task", title = "Ligar pro dentista", status = "todo", createdAt = now - 4 * 86_400_000L, updatedAt = now - 4 * 86_400_000L))
+        val thinker = FakeThinker(
+            ArrayDeque(
+                listOf(
+                    """{"reply":"Eu começaria por estas:","show":[$a,$b]}""",
+                    """{"reply":"Pronto, estão no seu Hoje.","update":[{"id":$a,"due":"2026-11-11"},{"id":$b,"due":"2026-11-11"}],"show":[$a,$b]}""",
+                ),
+            ),
+        )
+        val m = mind(FakeEars(""), thinker)
+        m.write("quais tarefas eu devia fazer pra não ficar pra trás?")
+        assertEquals(listOf(a, b), answered(m).shown)
+        withTimeout(10_000) { while (!m.idle) kotlinx.coroutines.delay(20) }
+        m.write("cria uma aí pra eu me organizar")
+        withTimeout(10_000) { while (thinker.prompts.size < 2 || !m.idle) kotlinx.coroutines.delay(20) }
+        val prompt = thinker.prompts.last()
+        assertTrue(prompt, prompt.contains("mostrado: #$a (acima)\nmostrado: #$b (acima)\n"))
+        val today = DayDiary.bounds(now, zone)
+        assertTrue(listOf(a, b).all { db.entries().get(it)!!.dueAt!! in today })
     }
 }

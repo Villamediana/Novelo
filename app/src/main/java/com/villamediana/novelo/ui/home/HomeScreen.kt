@@ -241,6 +241,9 @@ fun HomeScreen(nav: Nav, talkAbout: Long?, onTalkHandled: () -> Unit) {
                         onOpen = { nav.go(Screen.Entry(it)) },
                         onOpenMed = { nav.go(Screen.Med(it)) },
                         onToggle = { id -> scope.launch { graph.library.toggleDone(id) } },
+                        onTick = { e -> scope.launch { tick(graph.library, e) } },
+                        onToggleStep = { id, k -> scope.launch { graph.library.toggleStep(id, k) } },
+                        onRedo = { id, kind -> mind.reclassify(id, kind) },
                         onDismiss = mind::dismiss,
                         onReading = mind::reading,
                         onRetry = { mind.retry(it) },
@@ -383,13 +386,18 @@ private fun WriteSheet(about: Entry?, onSend: (String) -> Unit, onDismiss: () ->
     val text = value.text
     val field = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
+    // Sent once: a second tap while the sheet goes (or the keyboard finishing its word) neither sends it
+    // again nor brings the draft back.
+    var sent by remember { mutableStateOf(false) }
+    val send: () -> Unit = { if (!sent && text.isNotBlank()) { sent = true; draft.clear(); onSend(text) } }
+    DisposableEffect(Unit) { onDispose { if (sent) draft.clear() } }
     NoveloSheet(onDismissRequest = onDismiss) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp).imePadding(), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
                 if (text.isEmpty()) Text(t(R.string.invite), style = MaterialTheme.typography.bodyLarge, color = NoveloColors.TextFaint)
                 androidx.compose.foundation.text.BasicTextField(
                     value = value,
-                    onValueChange = { v -> if (v.text != value.text) draft.write(v.text); value = v },
+                    onValueChange = { v -> if (!sent) { if (v.text != value.text) draft.write(v.text); value = v } },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = NoveloColors.Text),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(NoveloColors.Accent),
                     minLines = 3,
@@ -398,7 +406,7 @@ private fun WriteSheet(about: Entry?, onSend: (String) -> Unit, onDismiss: () ->
                 )
             }
             Spacer(Modifier.width(10.dp))
-            IconAction(NoveloIcons.Send, t(R.string.keep), { if (text.isNotBlank()) onSend(text) }, primary = text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp))
+            IconAction(NoveloIcons.Send, t(R.string.keep), send, primary = text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp))
         }
     }
 }
@@ -441,6 +449,9 @@ private fun StatusArea(
     onToggle: (Long) -> Unit,
     onDismiss: () -> Unit,
     onRetry: (Long) -> Unit,
+    onTick: (Entry) -> Unit = {},
+    onToggleStep: (Long, Int) -> Unit = { _, _ -> },
+    onRedo: (Long, String) -> Unit = { _, _ -> },
     onOpenMed: (Long) -> Unit = {},
     onReading: () -> Unit = {},
     onDiscard: (Long) -> Unit,
@@ -477,7 +488,7 @@ private fun StatusArea(
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 is MindState.Listening -> ListeningText(s, inCancelZone, onCancel)
-                is MindState.Answer -> AnswerView(s, entries, onOpen, onToggle, onDismiss, onOpenMed, onReading)
+                is MindState.Answer -> AnswerView(s, entries, onOpen, onToggle, onDismiss, onOpenMed, onReading, onTick, onToggleStep, onRedo)
                 is MindState.Problem -> ProblemView(s, onRetry, onDiscard, onSettings, onDismiss)
             }
         }
@@ -563,9 +574,23 @@ private fun Said(text: String, maxLines: Int) {
 }
 
 @Composable
-private fun AnswerView(s: MindState.Answer, entries: List<Entry>, onOpen: (Long) -> Unit, onToggle: (Long) -> Unit, onDismiss: () -> Unit, onOpenMed: (Long) -> Unit = {}, onReading: () -> Unit = {}) {
+private fun AnswerView(
+    s: MindState.Answer,
+    entries: List<Entry>,
+    onOpen: (Long) -> Unit,
+    onToggle: (Long) -> Unit,
+    onDismiss: () -> Unit,
+    onOpenMed: (Long) -> Unit = {},
+    onReading: () -> Unit = {},
+    onTick: (Entry) -> Unit = {},
+    onToggleStep: (Long, Int) -> Unit = { _, _ -> },
+    onRedo: (Long, String) -> Unit = { _, _ -> },
+) {
     var showSaid by remember { mutableStateOf(false) }
-    // The answer goes by itself after a while; a touch on it (reading, scrolling, a card) starts the time again.
+    // "Mudar o tipo" from what was just made: where she says it goes.
+    var redoFor by remember { mutableStateOf<Entry?>(null) }
+    redoFor?.let { e -> com.villamediana.novelo.ui.entry.RedoSheet(e.kindEnum, onPick = { to -> redoFor = null; onRedo(e.id, to) }, onDismiss = { redoFor = null }) }
+    // (A touch on it — reading, scrolling, a card — is told: a word that goes by itself starts its time again.)
     val reading by androidx.compose.runtime.rememberUpdatedState(onReading)
     Box(
         Modifier.fillMaxWidth().pointerInput(Unit) {
@@ -577,9 +602,8 @@ private fun AnswerView(s: MindState.Answer, entries: List<Entry>, onOpen: (Long)
         },
     ) {
         Column(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (s.reply.isNotBlank()) {
-                Text(s.reply, style = MaterialTheme.typography.titleLarge, color = NoveloColors.Text, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
-            }
+            // The words laid out to read (paragraphs, one thing a line), never one long block.
+            if (s.reply.isNotBlank()) ReplyText(s.reply)
             if (showSaid && s.said.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Said(s.said, maxLines = 12)
@@ -594,10 +618,19 @@ private fun AnswerView(s: MindState.Answer, entries: List<Entry>, onOpen: (Long)
             }
             Spacer(Modifier.height(14.dp))
             val byId = entries.associateBy { it.id }
+            // What answers, to tick right there: shown as a list (a task changed for it too — put in Hoje — is in the list, not a card).
+            val listed = s.shown.distinct().mapNotNull(byId::get)
+            val inList = listed.map { it.id }.toSet()
             var i = 0
-            s.outcomes.filter { it.action != Outcome.DELETED }.forEach { o ->
+            s.outcomes.filter { it.action != Outcome.DELETED && it.entryId !in inList }.forEach { o ->
                 val e = byId[o.entryId] ?: return@forEach
-                AppearingCard(i++) { EntryCard(e, onClick = { onOpen(e.id) }, label = outcomeLabel(o, e), onToggle = { onToggle(e.id) }) }
+                AppearingCard(i++) {
+                    EntryCard(
+                        e, onClick = { onOpen(e.id) }, label = outcomeLabel(o, e), onToggle = { onToggle(e.id) },
+                        // Just made and not what she meant: one touch to say where it goes.
+                        trailing = if (o.action == Outcome.CREATED) ({ QuietIcon(NoveloIcons.Retry, t(R.string.redo), { redoFor = e }, alpha = 0.5f, size = 40.dp) }) else null,
+                    )
+                }
             }
             // The medicines made or changed: their own cards (a tap opens one).
             if (s.meds.isNotEmpty() || s.shownMeds.isNotEmpty()) {
@@ -621,11 +654,7 @@ private fun AnswerView(s: MindState.Answer, entries: List<Entry>, onOpen: (Long)
                     AppearingCard(i++) { com.villamediana.novelo.ui.meds.MedCard(m, now, onClick = { onOpenMed(m.id) }, taken = taken.filter { it.medId == m.id }.map { it.at }.toSet()) }
                 }
             }
-            val terms = remember(s.said) { Words.of(s.said).filter { it.length >= 4 } }
-            s.shown.filter { id -> s.outcomes.none { it.entryId == id } }.forEach { id ->
-                val e = byId[id] ?: return@forEach
-                AppearingCard(i++) { EntryCard(e, onClick = { onOpen(e.id) }, terms = terms, onToggle = { onToggle(e.id) }) }
-            }
+            if (listed.isNotEmpty()) AppearingCard(i++) { AnswerList(listed, onOpen = onOpen, onToggle = onTick, onToggleStep = onToggleStep) }
             // The photos that answer, in the order Novelo gave them; a tap opens them big.
             if (s.photos.isNotEmpty()) {
                 val kept by remember { com.villamediana.novelo.NoveloApplication.graph.library.allPhotos() }.collectAsState(initial = emptyList())
@@ -769,4 +798,10 @@ fun todayCount(entries: List<Entry>, zone: ZoneId = ZoneId.systemDefault(), now:
             else -> 0
         }
     }
+}
+
+/** A task ticked from an answer: one that repeats, the time that counts now; any other, done or open again. */
+internal suspend fun tick(lib: com.villamediana.novelo.data.Library, e: Entry, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()) {
+    val at = if (com.villamediana.novelo.remind.Repeat.repeats(e)) com.villamediana.novelo.remind.Repeat.current(e, now, zone) else null
+    if (at != null) lib.toggleTime(e.id, at, zone) else lib.toggleDone(e.id)
 }

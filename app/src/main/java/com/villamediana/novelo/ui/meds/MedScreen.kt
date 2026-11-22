@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -438,12 +439,17 @@ private fun TimeChip(text: String, onRemove: (() -> Unit)? = null, icon: Boolean
     }
 }
 
-/** A name written in place of the "+": done (or let go) puts it there. */
+/** A name written in place of the "+": done, let go or left (another field, the page) puts it there — no button. */
 @Composable
 private fun NameChip(onDone: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    var had by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
+    val finish: () -> Unit = { if (!finished) { finished = true; onDone(name) } }
+    val latest by androidx.compose.runtime.rememberUpdatedState(finish)
+    DisposableEffect(Unit) { onDispose { latest() } }
     Box(Modifier.width(150.dp).clip(CircleShape).background(NoveloColors.Surface2).padding(horizontal = 14.dp, vertical = 8.dp)) {
         if (name.isEmpty()) Text(t(R.string.med_person_hint), style = MaterialTheme.typography.labelLarge, color = NoveloColors.TextFaint)
         BasicTextField(
@@ -453,8 +459,12 @@ private fun NameChip(onDone: (String) -> Unit) {
             textStyle = MaterialTheme.typography.labelLarge.copy(color = NoveloColors.Text),
             cursorBrush = SolidColor(NoveloColors.Accent),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onDone(name) }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("med-person-name"),
+            keyboardActions = KeyboardActions(onDone = { finish() }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                .onFocusChanged { f -> if (f.isFocused) had = true else if (had) finish() }
+                .testTag("med-person-name"),
         )
     }
 }
