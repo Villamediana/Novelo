@@ -74,6 +74,11 @@ importa; um botão pra pôr uma tarefa no Hoje; "o que você disse" só quando a
   (`MyDayChip`) na lista da resposta e na página da tarefa (só pra quem não está no Hoje pelas datas). O modelo usa
   `"today": true/false` (`create`/`update`) — o "organiza meu dia" da 1.82 mudava o `due` pra hoje, o que tirava
   a data de verdade (um aniversário em dezembro virava "hoje"). A linha do contexto diz `· no Hoje`.
+- **1.83.1 — nem tudo, nem pouco** (Miguel: a 1.83.0 cortou demais; uma etapa de encomenda de algo com data ficou
+  de fora): o prompt pede todas as que respondem e só elas, sem cortar pra lista ficar curta; perguntando o que fazer
+  ou adiantar, as etapas sem data de algo com data que pedem antecedência (encomendar, reservar, comprar, agendar) vêm
+  entre as primeiras, mesmo com a data a semanas — o mesmo no "Vale adiantar". Sem `show_steps` nenhum na resposta,
+  a lista mostra as 3 próximas etapas abertas de cada tarefa (nunca nenhuma, nunca todas).
 - **Lista da resposta mais esperta**: o prompt pede poucas tarefas, as que respondem, e em `show_steps`
   (`{"id": ["etapa"]}`, lido de vários jeitos por `StepsShown`) só as etapas que importam; a tarefa sem elas aparece
   sem etapas. Guardado em `captures.shownSteps` (v20) e trazido de volta com a resposta. Os cartões da lista e

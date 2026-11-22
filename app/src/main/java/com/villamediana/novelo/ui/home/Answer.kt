@@ -132,6 +132,9 @@ internal fun ReplyText(reply: String) {
     }
 }
 
+/** The open steps shown under a task when the answer chose none (see AnswerList). */
+private const val NEXT_STEPS = 3
+
 /** Up to this long, the answer's first paragraph is a size up. */
 private const val LEAD = 100
 
@@ -165,7 +168,10 @@ internal fun AnswerList(
                     .stitched(shape, StitchColor)
                     .padding(end = 16.dp, top = 6.dp, bottom = 6.dp),
             ) {
-                if (e.kindEnum == Kind.TASK) TaskLine(e, steps[e.id].orEmpty(), now, zone, onOpen, onToggle, onToggleStep, onMyDay)
+                // The steps the answer chose; when it chose none at all (a model that left show_steps out), the next
+                // few open ones of each — never none, never all.
+                val chosen = if (steps.isEmpty()) Steps.read(e.steps).filter { !it.done }.take(NEXT_STEPS).map { it.text } else steps[e.id].orEmpty()
+                if (e.kindEnum == Kind.TASK) TaskLine(e, chosen, now, zone, onOpen, onToggle, onToggleStep, onMyDay)
                 else OtherLine(e, onOpen)
             }
         }

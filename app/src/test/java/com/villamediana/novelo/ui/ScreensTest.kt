@@ -1195,6 +1195,18 @@ class ScreensTest {
     }
 
     @Test
+    fun withNoStepsChosenTheNextOpenOnesShow() {
+        val e = Entry(
+            id = 5, kind = "task", title = "Festa", status = "todo", createdAt = now, updatedAt = now,
+            steps = Steps.write(listOf(Step("convidar", done = true), Step("decorar"), Step("encomendar os doces"), Step("comprar bebidas"), Step("limpar a casa"))),
+        )
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { com.villamediana.novelo.ui.home.AnswerList(listOf(e), onOpen = {}, onToggle = {}, onToggleStep = { _, _ -> }) } }
+        // The model chose none: the next three open ones (not the done one, not all).
+        listOf("decorar", "encomendar os doces", "comprar bebidas").forEach { compose.onNodeWithText(it).assertExists() }
+        listOf("convidar", "limpar a casa").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+    }
+
+    @Test
     fun aQuestionIsAnsweredInLinesWithItsTasksToTickRightThere() {
         val ids = seed()
         val more = runBlocking { graph.db.entries().insert(Entry(kind = "task", title = "Arrumar o armário", status = "todo", steps = Steps.write(listOf(Step("separar roupas"), Step("doar o que não serve"))), createdAt = now - day, updatedAt = now)) }
