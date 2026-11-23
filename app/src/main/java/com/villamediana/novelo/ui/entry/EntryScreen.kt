@@ -116,6 +116,59 @@ fun EntryScreen(nav: Nav, id: Long) {
     }
     LaunchedEffect(Unit) { loaded = true }
 
+    // Shared with friends (1.84): the title and text are the shared thing's, letter by letter, with the
+    // others' cursors; what is typed goes up a beat after, and their changes come in as they make them.
+    val sharedAll by graph.shares.shared.collectAsStateWithLifecycle()
+    val sharedInfo = sharedAll[e.id]
+    var live by remember(e.id) { mutableStateOf<com.villamediana.novelo.social.Live?>(null) }
+    LaunchedEffect(e.id, sharedInfo?.doc) {
+        val doc = sharedInfo?.doc ?: return@LaunchedEffect
+        val l = graph.shares.open(e.id) {
+            graph.friends.name.value.ifBlank { "?" } to com.villamediana.novelo.ui.theme.NoveloAccents.all.indexOfFirst { it.id == graph.settings.now.value.accent }.coerceAtLeast(0)
+        } ?: return@LaunchedEffect
+        var flush: kotlinx.coroutines.Job? = null
+        var tell: kotlinx.coroutines.Job? = null
+        var typedAt = 0L
+        l.onTyped = {
+            typedAt = System.currentTimeMillis()
+            flush?.cancel()
+            flush = graph.scope.launch {
+                delay(250)
+                runCatching { graph.shares.settle(doc) }
+                runCatching { graph.shares.push(doc) }.onFailure { com.villamediana.novelo.social.SocialSync.soon(graph.appContext) }
+            }
+        }
+        l.onMoved = {
+            if (tell?.isActive != true) tell = scope.launch {
+                delay(300)
+                runCatching { graph.shares.here(l.row, l.presence(typing = System.currentTimeMillis() - typedAt < 3_000)) }
+            }
+        }
+        live = l
+        try {
+            kotlinx.coroutines.coroutineScope {
+                // Still here (a beat every few seconds), so the others keep seeing where she is.
+                launch { while (true) { delay(12_000); runCatching { graph.shares.here(l.row, l.presence(false)) } } }
+                var hv = -1L
+                while (true) {
+                    hv = try {
+                        graph.shares.pull(doc, wait = 25, hv = hv)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        delay(3_000)
+                        hv
+                    }
+                    if (l.ended) break
+                }
+            }
+        } finally {
+            l.close()
+            graph.scope.launch { runCatching { graph.shares.here(l.row, null) } }
+            if (live === l) live = null
+        }
+    }
+
     var title by remember(e.id) { mutableStateOf(e.title) }
     var body by remember(e.id) { mutableStateOf(e.body) }
     // The text can grow from elsewhere (news the model joins to it): follow it, unless it is being typed.
@@ -164,12 +217,19 @@ fun EntryScreen(nav: Nav, id: Long) {
     var showSaid by remember(e.id) { mutableStateOf(false) }
     val hasSteps = remember(e.steps) { Steps.read(e.steps).isNotEmpty() }
     // Saved as it is typed (a beat after), and when leaving.
-    LaunchedEffect(title, body) { delay(600); lib.edit(e.id, title, body) }
+    LaunchedEffect(title, body) { if (live == null) { delay(600); lib.edit(e.id, title, body) } }
     // Made by hand (opened empty): the title is where she starts; left with nothing written, it isn't kept.
     val fresh = remember(e.id) { e.title.isBlank() && e.body.isBlank() }
     val titleField = remember { FocusRequester() }
     LaunchedEffect(e.id) { if (fresh) runCatching { titleField.requestFocus() } }
-    DisposableEffect(e.id) { onDispose { graph.scope.launch { lib.edit(e.id, title, body); if (fresh) lib.dropIfEmpty(e.id) } } }
+    val liveNow by androidx.compose.runtime.rememberUpdatedState(live)
+    DisposableEffect(e.id) { onDispose { graph.scope.launch { if (liveNow == null) lib.edit(e.id, title, body); if (fresh) lib.dropIfEmpty(e.id) } } }
+    var sharing by remember { mutableStateOf(false) }
+    if (sharing) com.villamediana.novelo.ui.friends.ShareSheet(
+        e.id,
+        onInvite = { sharing = false; nav.go(com.villamediana.novelo.ui.Screen.Settings(friends = true)) },
+        onDismiss = { sharing = false },
+    )
 
     val kind = e.kindEnum
     Column(
@@ -178,6 +238,8 @@ fun EntryScreen(nav: Nav, id: Long) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             QuietIcon(NoveloIcons.Back, t(R.string.back), { nav.back() }, alpha = 0.8f)
             Spacer(Modifier.weight(1f))
+            // Shared: who with, and who is on the page now.
+            if (sharedInfo != null) com.villamediana.novelo.ui.friends.PeopleBar(sharedInfo, live?.people.orEmpty()) { if (sharedInfo.owner) sharing = true }
             Box {
                 QuietIcon(NoveloIcons.More, t(R.string.more), { menu = true }, alpha = 0.7f)
                 // What makes sense for what it is: a task only goes away; a note is shared, kept
@@ -190,6 +252,13 @@ fun EntryScreen(nav: Nav, id: Long) {
                             else MenuAction(NoveloIcons.Lock, t(R.string.mark_sensitive), "menu-sensitive") { scope.launch { lib.setSensitive(e.id, true) } },
                         )
                     }
+                    // With friends (1.84): who shared it (or anyone, the first time) chooses who; the others can leave it.
+                    if (graph.friends.available && (sharedInfo == null || sharedInfo.owner)) {
+                        add(MenuAction(NoveloIcons.Friends, t(R.string.share_with), "menu-friends") {
+                            withLock(false) { graph.scope.launch { if (live == null) lib.edit(e.id, title, body) }; sharing = true }
+                        })
+                    }
+                    if (sharedInfo != null && !sharedInfo.owner) add(MenuAction(NoveloIcons.Close, t(R.string.share_leave), "menu-leave") { scope.launch { runCatching { graph.shares.stop(e.id) } } })
                     add(MenuAction(NoveloIcons.Retry, t(R.string.redo), "menu-redo") { withLock(false) { redoing = true } })
                     add(MenuAction(NoveloIcons.Trash, t(R.string.delete), "menu-delete", danger = true) { withLock(false) { askDelete = true } })
                 }
@@ -215,14 +284,17 @@ fun EntryScreen(nav: Nav, id: Long) {
             else Text(kindLabel(kind) + " · " + Dates.dayTime(e.createdAt), style = MaterialTheme.typography.labelLarge, color = NoveloColors.TextFaint)
             Spacer(Modifier.height(if (diary) 6.dp else 10.dp))
             Box {
-                if (title.isEmpty()) Text(t(R.string.title_hint), style = MaterialTheme.typography.headlineMedium, color = NoveloColors.TextFaint)
-                BasicTextField(
+                val l = live
+                val titleStyle = MaterialTheme.typography.headlineMedium.copy(
+                    color = if (e.statusEnum == Status.DONE) NoveloColors.TextMuted else NoveloColors.Text,
+                    textDecoration = if (e.statusEnum == Status.DONE) TextDecoration.LineThrough else null,
+                )
+                if ((l?.title?.text ?: title).isEmpty()) Text(t(R.string.title_hint), style = MaterialTheme.typography.headlineMedium, color = NoveloColors.TextFaint)
+                if (l != null) LiveField(l, com.villamediana.novelo.social.Shares.TITLE, titleStyle, SolidColor(NoveloColors.Accent), Modifier.fillMaxWidth().focusRequester(titleField).testTag("entry-title"))
+                else BasicTextField(
                     value = title,
                     onValueChange = { title = it },
-                    textStyle = MaterialTheme.typography.headlineMedium.copy(
-                        color = if (e.statusEnum == Status.DONE) NoveloColors.TextMuted else NoveloColors.Text,
-                        textDecoration = if (e.statusEnum == Status.DONE) TextDecoration.LineThrough else null,
-                    ),
+                    textStyle = titleStyle,
                     cursorBrush = SolidColor(NoveloColors.Accent),
                     modifier = Modifier.fillMaxWidth().focusRequester(titleField).testTag("entry-title"),
                 )
@@ -276,8 +348,12 @@ fun EntryScreen(nav: Nav, id: Long) {
                     ) {
                         val blurred = !revealed && Build.VERSION.SDK_INT >= 31
                         Box(if (blurred) Modifier.blur(10.dp) else Modifier) {
-                            if (body.isEmpty()) Text(t(R.string.details_hint), style = bodyStyle, color = NoveloColors.TextFaint)
-                            BasicTextField(
+                            val l = live
+                            if ((l?.body?.text ?: body).isEmpty()) Text(t(R.string.details_hint), style = bodyStyle, color = NoveloColors.TextFaint)
+                            if (l != null && (revealed || Build.VERSION.SDK_INT >= 31)) LiveField(
+                                l, com.villamediana.novelo.social.Shares.BODY, bodyStyle.copy(color = NoveloColors.Text), SolidColor(NoveloColors.Accent),
+                                Modifier.fillMaxWidth().testTag("entry-body"), readOnly = !revealed,
+                            ) else BasicTextField(
                                 value = if (!revealed && Build.VERSION.SDK_INT < 31) "••••••••" else body,
                                 onValueChange = { if (revealed) body = it },
                                 readOnly = !revealed,

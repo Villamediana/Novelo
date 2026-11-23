@@ -49,6 +49,8 @@ class NoveloApplication : Application() {
         runCatching { graph.net.whenBack { graph.mind.networkBack() } }
         // The Novelo on the computer, when a computer was linked: kept in step.
         runCatching { graph.web.watch() }
+        // Friends and what is shared (1.84): only for who has a friend or an invite open.
+        runCatching { graph.social.watch() }
     }
 
     companion object {

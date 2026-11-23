@@ -73,19 +73,19 @@ import com.villamediana.novelo.ui.theme.NoveloColors
 import com.villamediana.novelo.ui.update.UpdateRow
 
 /** The parts of Ajustes, each opened in place. */
-private enum class Part { AI, WEB, THEME, TABS, ALARM, BACKUP, PRIVACY, LANGUAGE, SENSE }
+private enum class Part { AI, WEB, FRIENDS, THEME, TABS, ALARM, BACKUP, PRIVACY, LANGUAGE, SENSE }
 
 /**
  * Ajustes: one page. Each part is a line that says in a few words how things are (in the accent
  * when something is missing) and opens right there, one at a time; under them, what the app is.
  */
 @Composable
-fun SettingsScreen(nav: Nav, openAi: Boolean = false) {
+fun SettingsScreen(nav: Nav, openAi: Boolean = false, openFriends: Boolean = false) {
     val graph = NoveloApplication.graph
     val s by graph.settings.now.collectAsStateWithLifecycle()
     val local by graph.localModel.state.collectAsStateWithLifecycle()
     val busy by graph.backups.busy.collectAsStateWithLifecycle()
-    var open by rememberSaveable { mutableStateOf(if (openAi) Part.AI else null) }
+    var open by rememberSaveable { mutableStateOf(if (openAi) Part.AI else if (openFriends) Part.FRIENDS else null) }
     fun toggle(p: Part) { open = if (open == p) null else p }
 
     Column(Modifier.fillMaxSize().paper().statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -105,6 +105,11 @@ fun SettingsScreen(nav: Nav, openAi: Boolean = false) {
                 val sync by graph.web.engine.status.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { graph.web.refresh() }
                 Fold(t(R.string.web_title), computerSummary(graph.web.on, computers?.size ?: 0, sync), false, open == Part.WEB, { toggle(Part.WEB) }) { ComputerSection(nav) }
+                // Friends (1.84): her name, "Convidar" (a link), the friends.
+                val friendList by graph.friends.list.collectAsStateWithLifecycle(initialValue = emptyList())
+                Fold(t(R.string.friends_title), com.villamediana.novelo.ui.friends.friendsSummary(friendList.size), false, open == Part.FRIENDS, { toggle(Part.FRIENDS) }) {
+                    com.villamediana.novelo.ui.friends.FriendsSection()
+                }
             }
             Fold(
                 t(R.string.theme),

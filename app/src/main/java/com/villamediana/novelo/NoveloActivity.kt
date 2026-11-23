@@ -45,6 +45,8 @@ sealed interface Ask {
     data object OpenMeds : Ask
     /** A computer's code (the Novelo on the computer), opened from the phone's own camera. */
     data class LinkComputer(val code: com.villamediana.novelo.sync.NoveloWeb.Code) : Ask
+    /** A friend's invite link (1.84): who sent it, to accept. */
+    class Friend(val code: String, val secret: ByteArray) : Ask
 }
 
 /** A FragmentActivity (the system's lock prompt, for what is sensitive, needs one); Compose all the same. */
@@ -150,8 +152,11 @@ class NoveloActivity : androidx.fragment.app.FragmentActivity() {
         val meds = intent?.getBooleanExtra(EXTRA_OPEN_MEDS, false) == true
         val computer = if (intent?.action == Intent.ACTION_VIEW) com.villamediana.novelo.sync.NoveloWeb.code(intent.dataString) else null
         if (computer != null) intent?.data = null
+        val friend = if (intent?.action == Intent.ACTION_VIEW) intent.dataString?.let { com.villamediana.novelo.social.Friends.parse(it) } else null
+        if (friend != null) intent?.data = null
         ask = when {
             computer != null -> Ask.LinkComputer(computer)
+            friend != null -> Ask.Friend(friend.first, friend.second)
             talk >= 0 -> Ask.TalkAbout(talk)
             open >= 0 -> Ask.OpenEntry(open)
             meds -> Ask.OpenMeds
