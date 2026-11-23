@@ -15,6 +15,8 @@ sealed interface Screen {
     /** [ai]: opened on Inteligência (from the main screen, when something there is missing). */
     data class Settings(val ai: Boolean = false) : Screen
     data object Camera : Screen
+    /** The month, with the tasks on their days (from Hoje). */
+    data object Calendar : Screen
     /** Linking a computer (Novelo Web): reading its code, or the code read by the phone's own camera. */
     data class Link(val code: com.villamediana.novelo.sync.NoveloWeb.Code? = null) : Screen
 }

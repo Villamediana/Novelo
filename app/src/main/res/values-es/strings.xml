@@ -591,4 +591,6 @@
     <string name="today_chip_on">En Hoy</string>
     <string name="today_add">Poner en Hoy</string>
     <string name="today_remove">Quitar de Hoy</string>
+    <string name="calendar">Calendario</string>
+    <string name="calendar_free_day">Nada previsto</string>
 </resources>

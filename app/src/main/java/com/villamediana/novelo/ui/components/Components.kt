@@ -399,6 +399,8 @@ fun EntryCard(
     showCategory: Boolean = false,
     /** Something small at the end (on the main screen's answer: "Mudar o tipo"). */
     trailing: (@Composable () -> Unit)? = null,
+    /** Shown under its own day (the calendar): the due day isn't said again. */
+    dayShown: Boolean = false,
 ) {
     val kind = entry.kindEnum
     val done = entry.statusEnum == Status.DONE
@@ -452,7 +454,7 @@ fun EntryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val meta = meta(entry, named = showKind && label == null && !checkable, withStatus = showStatus, inToday = inToday, dated = dated)
+            val meta = meta(entry, named = showKind && label == null && !checkable, withStatus = showStatus, inToday = inToday, dated = dated, dayShown = dayShown)
             val category = entry.category?.takeIf { showCategory && kind == Kind.TASK }
             if (meta.isNotEmpty() || category != null) {
                 Spacer(Modifier.height(5.dp))
@@ -486,6 +488,8 @@ fun meta(
     dated: Boolean = false,
     /** Its hour today is on the card already (Hoje): not said again here. */
     timeShown: Boolean = false,
+    /** Its day is on the screen already (the calendar): the due day and hour aren't said again. */
+    dayShown: Boolean = false,
 ): List<Pair<String, Boolean>> = buildList<Pair<String, Boolean>> {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
@@ -497,6 +501,7 @@ fun meta(
     e.dueAt?.let { due ->
         val day = dayOf(due)
         val text = when {
+            dayShown -> null
             inToday && day == today -> if (e.dueHasTime && !timeShown) Dates.time(due, zone) else null
             e.dueHasTime -> Dates.day(due, zone, today) + " · " + Dates.time(due, zone)
             else -> Dates.day(due, zone, today)

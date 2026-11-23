@@ -49,6 +49,29 @@ Se a API recusa o pedido (400/415/422), `Thinking` tenta de novo sem a imagem e 
 `response_format`. Lembrete que venceu com o celular desligado toca quando ele liga; tarefa feita
 perde o lembrete.
 
+## Calendário e o novelo vivo (1.84.0, 2026-11-23)
+
+Pedidos do Miguel: um calendário a partir do Hoje, "pra enxergar as tarefas que têm data", nativo, bonito e
+sempre atualizado; e o botão parado ter uma animação leve ("os aros girando"), sutil pra não tirar o foco.
+
+- **Calendário** (`ui/calendar/CalendarScreen`, `Screen.Calendar`): o ícone de calendário no alto do Hoje abre o
+  mês. A grade (6 semanas, a semana começa no dia do idioma) desliza de lado (`HorizontalPager`, ±10 anos); hoje
+  tem a costura tracejada, o dia escolhido é a bola no acento; embaixo do número, até 3 pontinhos (atrasada em
+  `Danger`, aberta no acento, feita só o anel). Embaixo da grade, as tarefas do dia escolhido (o dia inteiro
+  primeiro, depois por hora, a hora à esquerda só quando o dia tem alguma), pra marcar ou abrir; o cartão não
+  repete o dia (`EntryCard(dayShown)`). "Hoje" volta pra hoje; o `+` faz uma tarefa já com aquele dia. Tudo vem do
+  `library.all()` (muda sozinho) e o "hoje" segue o relógio.
+- **O que cai em cada dia** (`ui/calendar/Agenda`, puro): a tarefa no dia do prazo (com a hora quando tem), no dia
+  do lembrete quando é outro (marcado como lembrete), no dia em que foi posta no Hoje à mão; a que se repete em
+  cada uma das vezes dela (as puladas não, cada uma marcada por si — o toque marca aquela vez). Atrasada: aberta
+  com o dia passado, ou a hora passada há mais de 2 h (como no Hoje). Sem dia nenhum, não aparece.
+- **O novelo vivo** (`Orb`, `rememberIdleMotion`): parado, a costura gira devagar (uma volta a cada 48 s), o fio de
+  fora respira (7 s) e as linhas do novelo balançam ±3,5° (11 s). Começa do desenho parado (a abertura pousa nele
+  sem pulo), some ao toque e volta devagar; ~30 quadros por segundo e só redesenha o botão. Com "remover
+  animações" do Android, nada se mexe. Usa `withInfiniteAnimationFrameNanos`: nos testes (que esperam a tela
+  parar) ela não roda.
+- Testes: `AgendaTest`, `CalendarScreenTest` (prints `100`–`102`), `IdleMotionTest`.
+
 ## Hoje que olha adiante, "Vale adiantar" e "Hoje" à mão (1.83.0, 2026-11-22)
 
 Pedidos do Miguel depois da 1.82.0: o Hoje mostrar também os próximos dias e apontar o que vale adiantar (o que,

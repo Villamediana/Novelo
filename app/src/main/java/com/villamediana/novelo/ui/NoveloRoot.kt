@@ -99,6 +99,7 @@ fun NoveloRoot(ask: Ask?, onAskHandled: () -> Unit) {
                 is Screen.Med -> com.villamediana.novelo.ui.meds.MedScreen(nav, screen.id)
                 is Screen.Settings -> SettingsScreen(nav, openAi = screen.ai)
                 Screen.Camera -> CameraScreen(nav)
+                Screen.Calendar -> com.villamediana.novelo.ui.calendar.CalendarScreen(nav)
                 is Screen.Link -> com.villamediana.novelo.ui.link.LinkScreen(nav, screen.code)
             }
         }
