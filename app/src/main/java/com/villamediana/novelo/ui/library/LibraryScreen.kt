@@ -282,7 +282,9 @@ fun LibraryScreen(nav: Nav, screen: Screen.Library) {
         }
         // Remédios: the + makes a medicine by hand (it opens on its name).
         val makesMed = TABS.getOrNull(pager.currentPage) == Filter.MEDS
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = if ((makes != null || makesMed) && !searching) 4.dp else 16.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Hoje: the calendar (the month, with the tasks on their days).
+        val calendar = TABS.getOrNull(pager.currentPage) == Filter.TODAY
+        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = if ((makes != null || makesMed || calendar) && !searching) 4.dp else 16.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             QuietIcon(NoveloIcons.Back, t(R.string.back), { nav.back() }, alpha = 0.8f)
             SearchBar(
                 searching = searching,
@@ -307,6 +309,9 @@ fun LibraryScreen(nav: Nav, screen: Screen.Library) {
             }
             if (makesMed && !searching) {
                 QuietIcon(NoveloIcons.Plus, t(R.string.new_med), { make { Screen.Med(graph.library.newMed()) } }, alpha = 0.55f)
+            }
+            if (calendar && !searching) {
+                Box(Modifier.testTag("open-calendar")) { QuietIcon(NoveloIcons.Calendar, t(R.string.calendar), { nav.go(Screen.Calendar) }, alpha = 0.62f) }
             }
         }
 

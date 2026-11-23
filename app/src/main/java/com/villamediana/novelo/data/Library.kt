@@ -75,7 +75,10 @@ class Library(
     fun loosePhotos(): Flow<List<com.villamediana.novelo.mind.Photo>> = loose(db.captures().observeAllPhotos())
 
     /** Whether [entryId] is the day's diary (the newest of [day]) — the one that shows the day's photos. */
-    suspend fun isDayDiary(entryId: Long, day: LongRange): Boolean = db.entries().diariesBetween(day.first, day.last).firstOrNull()?.id == entryId
+    suspend fun isDayDiary(entryId: Long, day: LongRange): Boolean {
+        val fromFriends = db.social().fromFriends().toSet()
+        return db.entries().diariesBetween(day.first, day.last).firstOrNull { it.id !in fromFriends }?.id == entryId
+    }
 
     /**
      * One diary a day: days with more than one (from before the rule, or a model that made another)
@@ -83,13 +86,17 @@ class Library(
      * and links. Runs on opening and after an import; a day already single is left alone.
      */
     suspend fun joinDayDiaries(zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) = db.withTransaction {
-        val diaries = db.entries().all().filter { it.kindEnum == Kind.DIARY }
+        // A diary a friend shared with her (1.84) is theirs: never joined to hers. One she shared stays the one kept.
+        val shared = db.social().shared()
+        val fromFriends = shared.filter { !it.owner }.map { it.entryId }.toSet()
+        val mineShared = shared.filter { it.owner }.map { it.entryId }.toSet()
+        val diaries = db.entries().all().filter { it.kindEnum == Kind.DIARY && it.id !in fromFriends }
         val days = diaries.groupBy { com.villamediana.novelo.mind.DayDiary.bounds(it.createdAt, zone).first }.values.filter { it.size > 1 }
         if (days.isEmpty()) return@withTransaction
         val ties = db.graph().allTies()
         val links = db.graph().allLinks()
         for (list in days) {
-            val ordered = list.sortedWith(compareBy<Entry>({ it.createdAt }, { it.id }))
+            val ordered = list.sortedWith(compareBy<Entry>({ it.id !in mineShared }, { it.createdAt }, { it.id }))
             val keep = ordered.first()
             val others = ordered.drop(1)
             var body = keep.body

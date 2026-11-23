@@ -4,6 +4,11 @@ import com.villamediana.novelo.R
 import com.villamediana.novelo.settings.t
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.runtime.Stable
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,7 +67,8 @@ enum class OrbMode { IDLE, HOLDING, LOCKED, WORKING }
  * The one button, a ball of yarn (the novelo) with its loose end. Hold to talk (letting go keeps
  * it), tap to leave it listening (tap again keeps it), drag up while holding to throw it away.
  * While listening the ball breathes and wobbles with the voice; while it works, a thread runs
- * around it. Nothing moves when nothing happens.
+ * around it. At rest it is barely alive: the stitch drifts round, the outer thread breathes and the
+ * yarn sways — slow and faint, never pulling the eye (and still with the system's animations off).
  */
 @Composable
 fun Orb(
@@ -120,6 +126,9 @@ fun Orb(
         }
     }
 
+    // At rest, alive: read only while drawing, so it redraws the button and nothing else.
+    val idle = rememberIdleMotion(still = mode == OrbMode.IDLE && !animating && !pressed && Opening.run == null)
+
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val c = center
@@ -132,7 +141,7 @@ fun Orb(
             // At rest: a stitch around it and a fine thread further out. They give way to the
             // ripples and to the running thread.
             val rest = (1f - listen).coerceIn(0f, 1f) * (1f - work)
-            if (rest > 0.01f) drawStitchRing(c, r, ring, rest)
+            if (rest > 0.01f) drawStitchRing(c, r, ring, rest, drift = idle.drift, breath = idle.breath)
 
             // The yarn's loose end stays, still (a moving tail only pulls the eye): it follows the
             // ball as it grows and goes gray with it when it is being thrown away.
@@ -167,7 +176,7 @@ fun Orb(
             path.close()
             drawPath(path, fill)
             // The yarn wound inside, and a clean middle for the mic.
-            clipPath(path) { drawYarn(c, r * swell, iconTint.copy(alpha = 0.24f)) }
+            clipPath(path) { rotate(idle.sway, c) { drawYarn(c, r * swell, iconTint.copy(alpha = 0.24f)) } }
             drawCircle(fill, radius = r * swell * 0.36f, center = c)
 
             // Working: a thread running around.
@@ -297,12 +306,91 @@ fun DrawScope.drawYarn(c: Offset, r: Float, color: Color) {
     }
 }
 
-/** The stitch around the ball and the fine thread further out, at [strength]. */
-fun DrawScope.drawStitchRing(c: Offset, r: Float, color: Color, strength: Float) {
-    val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.5.dp.toPx()))
+/**
+ * The stitch around the ball and the fine thread further out, at [strength]. At rest the stitch
+ * [drift]s round (dp along it) and the thread [breath]es (-1..1); both 0 = the still drawing.
+ */
+fun DrawScope.drawStitchRing(c: Offset, r: Float, color: Color, strength: Float, drift: Float = 0f, breath: Float = 0f) {
+    val on = 4.dp.toPx()
+    val off = 3.5.dp.toPx()
+    val dash = PathEffect.dashPathEffect(floatArrayOf(on, off), phase = -(drift.dp.toPx() % (on + off)))
     drawCircle(color.copy(alpha = 0.42f * strength), radius = r * 1.16f, center = c, style = Stroke(width = 1.4.dp.toPx(), pathEffect = dash))
-    drawCircle(color.copy(alpha = 0.18f * strength), radius = r * 1.40f, center = c, style = Stroke(width = 1.dp.toPx()))
+    drawCircle(
+        color.copy(alpha = (0.18f + 0.05f * breath) * strength),
+        radius = r * (1.40f + 0.016f * breath),
+        center = c,
+        style = Stroke(width = 1.dp.toPx()),
+    )
 }
+
+/** The button at rest, barely moving: how far the stitch has gone round, the thread's breath, the yarn's sway. */
+@Stable
+class IdleMotion {
+    /** dp along the stitch. */
+    var drift by mutableFloatStateOf(0f)
+        internal set
+
+    /** -1..1. */
+    var breath by mutableFloatStateOf(0f)
+        internal set
+
+    /** Degrees. */
+    var sway by mutableFloatStateOf(0f)
+        internal set
+
+    // How far in it is (0 = the still drawing … 1 = fully moving), and its own clock — kept across touches.
+    internal var ease = 0f
+    internal var clock = 0f
+    internal var along = 0f
+}
+
+/**
+ * While [still] (and the phone's animations aren't off), the rest motion runs: the stitch goes round
+ * once every [STITCH_LAP_S] s, the outer thread breathes every [BREATH_S] s and the yarn sways ±[SWAY_DEG]°
+ * every [SWAY_S] s. It eases in from the still drawing (no jump after the opening) and eases back out
+ * when the button is touched; it steps ~30 times a second, plenty for something this slow.
+ */
+@Composable
+fun rememberIdleMotion(still: Boolean): IdleMotion {
+    val motion = remember { IdleMotion() }
+    val context = LocalContext.current
+    val allowed = remember(context) {
+        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f) > 0f
+    }
+    LaunchedEffect(still, allowed) {
+        if (!allowed || (!still && motion.ease == 0f)) return@LaunchedEffect
+        val two = 2f * PI.toFloat()
+        val lap = two * 280f * BALL * 1.16f // the stitch's length (dp) at the usual size
+        var last = 0L
+        var stepped = 0L
+        // Infinite on purpose: the tests (which wait for the screen to settle) never run it.
+        while (still || motion.ease > 0f) {
+            withInfiniteAnimationFrameNanos { now ->
+                val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceIn(0f, 0.1f)
+                last = now
+                motion.ease = if (still) (motion.ease + dt / EASE_IN_S).coerceAtMost(1f) else (motion.ease - dt / EASE_OUT_S).coerceAtLeast(0f)
+                val e = motion.ease * motion.ease * (3f - 2f * motion.ease)
+                motion.clock += dt * e
+                motion.along = (motion.along + dt * e * lap / STITCH_LAP_S) % lap
+                if (now - stepped >= STEP_NS || motion.ease == 0f) {
+                    stepped = now
+                    motion.drift = motion.along
+                    motion.breath = e * sin(motion.clock * two / BREATH_S)
+                    motion.sway = e * SWAY_DEG * sin(motion.clock * two / SWAY_S)
+                }
+            }
+        }
+    }
+    return motion
+}
+
+private const val STITCH_LAP_S = 48f
+private const val BREATH_S = 7f
+private const val SWAY_S = 11f
+private const val SWAY_DEG = 3.5f
+private const val EASE_IN_S = 1.6f
+private const val EASE_OUT_S = 0.35f
+private const val STEP_NS = 33_000_000L
 
 /** The yarn's loose end: out of the ball at the bottom right, a little curl; [swell] keeps it on the ball as it grows. */
 fun DrawScope.drawLooseEnd(c: Offset, r: Float, color: Color, swell: Float = 1f) {

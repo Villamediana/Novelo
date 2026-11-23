@@ -1,5 +1,6 @@
 package com.villamediana.novelo.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -63,12 +64,17 @@ fun NoveloRoot(ask: Ask?, onAskHandled: () -> Unit) {
         }
         // The computer's code, read by the phone's own camera.
         is Ask.LinkComputer -> LaunchedEffect(ask) { nav.home(); nav.go(Screen.Link(ask.code)); onAskHandled() }
+        // A friend's invite: over whatever is open, who sent it and "Aceitar".
+        is Ask.Friend -> com.villamediana.novelo.ui.friends.InviteSheet(ask.code, ask.secret, onDone = onAskHandled)
         null -> Unit
     }
 
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
     val library = rememberLibraryKept(nav)
 
+    // Who each entry is shared with (1.84): the cards show their marks.
+    val shared = graph.shares.shared.collectAsStateWithLifecycle().value
+    androidx.compose.runtime.CompositionLocalProvider(com.villamediana.novelo.ui.components.LocalShared provides shared) {
     Box(Modifier.fillMaxSize().background(NoveloColors.Background)) {
         AnimatedContent(
             targetState = nav.top,
@@ -97,12 +103,14 @@ fun NoveloRoot(ask: Ask?, onAskHandled: () -> Unit) {
                 is Screen.Library -> library.SaveableStateProvider(LIBRARY_KEPT) { LibraryScreen(nav, screen) }
                 is Screen.Entry -> EntryScreen(nav, screen.id)
                 is Screen.Med -> com.villamediana.novelo.ui.meds.MedScreen(nav, screen.id)
-                is Screen.Settings -> SettingsScreen(nav, openAi = screen.ai)
+                is Screen.Settings -> SettingsScreen(nav, openAi = screen.ai, openFriends = screen.friends)
                 Screen.Camera -> CameraScreen(nav)
+                Screen.Calendar -> com.villamediana.novelo.ui.calendar.CalendarScreen(nav)
                 is Screen.Link -> com.villamediana.novelo.ui.link.LinkScreen(nav, screen.code)
             }
         }
         UpdateHost()
+    }
     }
 }
 

@@ -1290,7 +1290,9 @@ class Mind(
         val heard = if (photo && said.isBlank()) "(nenhum texto legível na foto)" else said
 
         val recent = live.take(RECENT) // all() comes newest first
-        val diary = Brain.todaysDiary(all, now, z)
+        // Her diary of the day: never one a friend shared with her (1.84).
+        val fromFriends = runCatching { db.social().fromFriends().toSet() }.getOrDefault(emptySet())
+        val diary = Brain.todaysDiary(all.filter { it.id !in fromFriends }, now, z)
         // The photos kept, found by what they show — only for what is said or written (a photo
         // being described needs no others), a few at first; more when the model asks to look.
         var photoIndex: PhotoRecall? = null
@@ -1350,7 +1352,8 @@ class Mind(
     /** The diary of the day [at] falls in, made (named by the date, nothing written yet) when the day has none. */
     private suspend fun diaryFor(at: Long) {
         val day = DayDiary.bounds(at, zone())
-        if (db.entries().diariesBetween(day.first, day.last).isNotEmpty()) return
+        val fromFriends = db.social().fromFriends().toSet()
+        if (db.entries().diariesBetween(day.first, day.last).any { it.id !in fromFriends }) return
         db.entries().insert(Entry(kind = Kind.DIARY.key, title = DayDiary.title(at, zone()), createdAt = at, updatedAt = clock()))
     }
 

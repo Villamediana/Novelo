@@ -73,6 +73,29 @@ class AppGraph(context: Context) {
             pack = appContext.packageName,
         )
     }
+    /** Friends (1.84): invites by link, their names and keys. */
+    val friends: com.villamediana.novelo.social.Friends by lazy {
+        com.villamediana.novelo.social.Friends(
+            dao = db.social(),
+            server = server.takeIf { it.available },
+            prefs = appContext.getSharedPreferences("friends", Context.MODE_PRIVATE),
+            linkBase = com.villamediana.novelo.server.ServerAddress.base,
+            hue = { com.villamediana.novelo.ui.theme.NoveloAccents.all.indexOfFirst { it.id == settings.now.value.accent }.coerceAtLeast(0) },
+        )
+    }
+
+    /** What is shared with friends, written by all at once (1.84). */
+    val shares: com.villamediana.novelo.social.Shares by lazy {
+        com.villamediana.novelo.social.Shares(db, friends, server.takeIf { it.available }, scope).also { s ->
+            friends.onChanged = { gone -> s.friendsGone(gone); s.publish() }
+        }
+    }
+
+    /** Friends and what is shared kept in step (at once with the app open, every 15 minutes otherwise). */
+    val social: com.villamediana.novelo.social.SocialSync by lazy {
+        com.villamediana.novelo.social.SocialSync(appContext, db, server.takeIf { it.available }, shares, scope)
+    }
+
     val recorder: Recorder by lazy { Recorder() }
     val reminders: Reminders by lazy { Reminders(appContext, db) }
     val library: Library by lazy { Library(db, reminders, alarmByDefault = { settings.now.value.alarmByDefault }) }

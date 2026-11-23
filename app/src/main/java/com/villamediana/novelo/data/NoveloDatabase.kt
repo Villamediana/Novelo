@@ -260,13 +260,15 @@ interface BackupDao {
     entities = [
         Entry::class, Capture::class, Topic::class, EntryTopic::class, Link::class, Progress::class, Med::class, MedTaken::class, Vector::class,
         com.villamediana.novelo.sync.SyncRecord::class, com.villamediana.novelo.sync.SyncFile::class,
+        com.villamediana.novelo.social.Friend::class, com.villamediana.novelo.social.FriendInvite::class, com.villamediana.novelo.social.Shared::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14), AutoMigration(from = 14, to = 15), AutoMigration(from = 15, to = 16), AutoMigration(from = 16, to = 17), AutoMigration(from = 17, to = 18), AutoMigration(from = 18, to = 19), AutoMigration(from = 19, to = 20)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 11, to = 12), AutoMigration(from = 12, to = 13), AutoMigration(from = 13, to = 14), AutoMigration(from = 14, to = 15), AutoMigration(from = 15, to = 16), AutoMigration(from = 16, to = 17), AutoMigration(from = 17, to = 18), AutoMigration(from = 18, to = 19), AutoMigration(from = 19, to = 20), AutoMigration(from = 20, to = 21)],
 )
 abstract class NoveloDatabase : RoomDatabase() {
     abstract fun entries(): EntryDao
+    abstract fun social(): com.villamediana.novelo.social.SocialDao
     abstract fun captures(): CaptureDao
     abstract fun graph(): GraphDao
     abstract fun progress(): ProgressDao

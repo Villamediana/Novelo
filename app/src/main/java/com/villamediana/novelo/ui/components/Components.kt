@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -399,6 +400,8 @@ fun EntryCard(
     showCategory: Boolean = false,
     /** Something small at the end (on the main screen's answer: "Mudar o tipo"). */
     trailing: (@Composable () -> Unit)? = null,
+    /** Shown under its own day (the calendar): the due day isn't said again. */
+    dayShown: Boolean = false,
 ) {
     val kind = entry.kindEnum
     val done = entry.statusEnum == Status.DONE
@@ -435,6 +438,8 @@ fun EntryCard(
                     Spacer(Modifier.width(6.dp))
                     Icon(NoveloIcons.Lock, t(R.string.sensitive), tint = NoveloColors.TextFaint, modifier = Modifier.size(15.dp))
                 }
+                // Shared with friends (1.84): their marks, small, after the title.
+                LocalShared.current[entry.id]?.let { info -> SharedMarks(info) }
             }
             val snippet = when {
                 entry.sensitive -> null
@@ -452,7 +457,7 @@ fun EntryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val meta = meta(entry, named = showKind && label == null && !checkable, withStatus = showStatus, inToday = inToday, dated = dated)
+            val meta = meta(entry, named = showKind && label == null && !checkable, withStatus = showStatus, inToday = inToday, dated = dated, dayShown = dayShown)
             val category = entry.category?.takeIf { showCategory && kind == Kind.TASK }
             if (meta.isNotEmpty() || category != null) {
                 Spacer(Modifier.height(5.dp))
@@ -486,6 +491,8 @@ fun meta(
     dated: Boolean = false,
     /** Its hour today is on the card already (Hoje): not said again here. */
     timeShown: Boolean = false,
+    /** Its day is on the screen already (the calendar): the due day and hour aren't said again. */
+    dayShown: Boolean = false,
 ): List<Pair<String, Boolean>> = buildList<Pair<String, Boolean>> {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
@@ -497,6 +504,7 @@ fun meta(
     e.dueAt?.let { due ->
         val day = dayOf(due)
         val text = when {
+            dayShown -> null
             inToday && day == today -> if (e.dueHasTime && !timeShown) Dates.time(due, zone) else null
             e.dueHasTime -> Dates.day(due, zone, today) + " · " + Dates.time(due, zone)
             else -> Dates.day(due, zone, today)
@@ -535,4 +543,20 @@ internal fun StepDots(done: Int, total: Int) {
 @Composable
 fun Hairline(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(1.dp).background(NoveloColors.Line))
+}
+
+
+/** Who each entry is shared with (1.84), given by the app's root: the cards show it. */
+val LocalShared = androidx.compose.runtime.compositionLocalOf<Map<Long, com.villamediana.novelo.social.Shares.Info>> { emptyMap() }
+
+/** A shared entry's people, small and overlapping, after its title. */
+@Composable
+internal fun SharedMarks(info: com.villamediana.novelo.social.Shares.Info) {
+    Spacer(Modifier.width(8.dp))
+    Row(Modifier.semantics { contentDescription = t(R.string.shared) }) {
+        if (info.people.isEmpty()) Icon(NoveloIcons.Friends, null, tint = NoveloColors.TextFaint, modifier = Modifier.size(16.dp))
+        info.people.take(3).forEachIndexed { i, p ->
+            com.villamediana.novelo.ui.friends.Avatar(p.name, p.hue, 18.dp, modifier = Modifier.offset(x = (-5 * i).dp))
+        }
+    }
 }

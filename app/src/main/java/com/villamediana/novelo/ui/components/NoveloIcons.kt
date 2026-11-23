@@ -36,6 +36,8 @@ object NoveloIcons {
     val Trash: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_trash)
     val Download: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_download)
     val Calendar: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_calendar)
+    val Friends: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_friends)
+    val Link: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_link)
     val Bell: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_bell)
     val Alarm: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_alarm)
     val Pill: ImageVector @Composable get() = ImageVector.vectorResource(R.drawable.ic_pill)

@@ -83,7 +83,9 @@ class Keeper(
             // One diary a day: the day's story told again goes on in the diary already there.
             if (kind == Kind.DIARY) {
                 val day = DayDiary.bounds(diaryDay, z)
-                val today = db.entries().diariesBetween(day.first, day.last).firstOrNull()
+                // Hers: a diary a friend shared with her (1.84) is theirs, never where her day goes on.
+                val fromFriends = db.social().fromFriends().toSet()
+                val today = db.entries().diariesBetween(day.first, day.last).firstOrNull { it.id !in fromFriends }
                 if (today != null) {
                     val body = DayDiary.merge(today.body, item.body)
                     // A diary only begun by a photo (the date for a name, nothing told) takes the name told.

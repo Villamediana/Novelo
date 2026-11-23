@@ -49,6 +49,72 @@ Se a API recusa o pedido (400/415/422), `Thinking` tenta de novo sem a imagem e 
 `response_format`. Lembrete que venceu com o celular desligado toca quando ele liga; tarefa feita
 perde o lembrete.
 
+## Amigos e o que se compartilha (1.84.0, 2026-11-23)
+
+Pedido do Miguel: amigos como no FreeSong, mas por **link** (copiado, a outra pessoa abre e viram amigos; cada
+um encerra quando quiser), pouco texto e mais botões; e entre amigos compartilhar notas, diários e tarefas,
+**escrevendo ao mesmo tempo**, vendo quem está na página e onde está o cursor. Protocolo e cifra no
+`docs/AMIGOS.md` do novelo-server; o servidor só guarda o que não lê (ids opacos e bytes cifrados aqui).
+
+- **Amigos** (`social/Friends.kt`, Ajustes › Amigos = `ui/friends/FriendsSection`): o nome dela (como os
+  amigos a veem; a cor é a do acento dela), **Convidar** (o link é copiado e o compartilhar do Android abre),
+  os amigos (um toque pergunta uma vez "Encerrar a amizade com…") e os convites abertos (× desfaz). O link
+  `https://novelo…/web/amigo#<código>.<segredo>` abre no app (App Link) → `Ask.Friend` → `InviteSheet` por
+  cima do que estiver aberto: a bola com a inicial, o nome, **Aceitar** (e o nome dela, se nunca disse). Sem o
+  app, o site diz pra baixar. Cifra: `social/FriendCrypto.kt` (ECDH P-256 + o segredo do link; o cartão diz
+  a própria chave, então o servidor não se passa por ninguém). Chaves e segredos selados pelo keystore
+  (`Sealer`); tabelas `friends`, `friend_invites`, `shared` (banco v21, AutoMigration; fora do backup e da
+  sincronização com o computador).
+- **Compartilhar** (⋮ do item › "Compartilhar com amigos" → `ShareSheet`: os amigos com um toque cada,
+  "Pronto"; quem compartilhou vê quem está e pode "Parar de compartilhar"; quem recebeu tem "Sair do
+  compartilhado"). O outro recebe a entrada na biblioteca dele (o mesmo tipo), com as marquinhas de quem está
+  nos cartões (`LocalShared`, `SharedMarks`) e no alto da página (`PeopleBar`; quem está na página agora com
+  o anel que respira e "Ana · aqui").
+- **Escrever junto** (`social/Crdt.kt`, `SharedDoc`): letras com ids que não mudam (RGA, Lamport + site),
+  etapas do mesmo jeito, o resto o último escrito — o mesmo em todo celular, qualquer que seja a ordem; ver o
+  fuzz do `SharedDocTest`. Na página (`social/Live.kt`, `ui/entry/LiveCursors.kt`): cada letra vira mudança
+  na hora (o doc vive na thread principal, então o que ela digita e o que chega nunca se cruzam), sai 250 ms
+  depois; o que os outros fazem entra sem mexer no cursor dela (guardado como "depois desta letra"); o cursor
+  de cada um aparece como uma linha na cor dele com o nome numa etiqueta, a seleção lavada na cor.
+- **Tudo o mais também vale** (`social/Shares.kt`): o que muda a entrada por qualquer caminho (o modelo
+  juntando notícia, ✓ no Hoje, o calendário, o computador) vira mudança comparando com o que foi escrito nela
+  da última vez (`Shared.base`, com os ids das letras — o que chegou no meio não se perde). Compartilhados:
+  tipo, título, texto, etapas, feita, prazo e os pontos. **De cada um**: lembrete, repetição, alarme,
+  categoria, sensível, ordem.
+- **Quando**: com o app aberto, uma espera longa no servidor (`SocialSync`, `GET /v1/social`) e, na página,
+  outra só daquele doc (mudanças e quem se mexeu); fora, a cada 15 min (`SocialWorker`); mudou aqui sem rede,
+  vai quando ela voltar. Nada roda pra quem não tem amigo nem convite.
+- **O diário de um amigo é dele**: nunca é o diário do dia dela (`Brain.todaysDiary` no `Mind`, o `Keeper`, a
+  foto do dia, `joinDayDiaries` deixam de fora `SocialDao.fromFriends`).
+- Fim: amizade encerrada, dono que para ou apaga, o último que sai — a entrada fica com cada um, só não é
+  mais compartilhada. Fotos e arquivos ainda não vão (só o texto).
+- Testes: `SharedDocTest` (convergência com 3 celulares ao acaso, cursor, retrato), `FriendsTest` (dois
+  celulares no novelo-server de verdade: convite, cartão forjado, compartilhar, escrever junto, presença,
+  encerrar), `FriendsScreensTest` (prints `110`–`113`).
+
+## Calendário e o novelo vivo (1.84.0, 2026-11-23)
+
+Pedidos do Miguel: um calendário a partir do Hoje, "pra enxergar as tarefas que têm data", nativo, bonito e
+sempre atualizado; e o botão parado ter uma animação leve ("os aros girando"), sutil pra não tirar o foco.
+
+- **Calendário** (`ui/calendar/CalendarScreen`, `Screen.Calendar`): o ícone de calendário no alto do Hoje abre o
+  mês. A grade (6 semanas, a semana começa no dia do idioma) desliza de lado (`HorizontalPager`, ±10 anos); hoje
+  tem a costura tracejada, o dia escolhido é a bola no acento; embaixo do número, até 3 pontinhos (atrasada em
+  `Danger`, aberta no acento, feita só o anel). Embaixo da grade, as tarefas do dia escolhido (o dia inteiro
+  primeiro, depois por hora, a hora à esquerda só quando o dia tem alguma), pra marcar ou abrir; o cartão não
+  repete o dia (`EntryCard(dayShown)`). "Hoje" volta pra hoje; o `+` faz uma tarefa já com aquele dia. Tudo vem do
+  `library.all()` (muda sozinho) e o "hoje" segue o relógio.
+- **O que cai em cada dia** (`ui/calendar/Agenda`, puro): a tarefa no dia do prazo (com a hora quando tem), no dia
+  do lembrete quando é outro (marcado como lembrete), no dia em que foi posta no Hoje à mão; a que se repete em
+  cada uma das vezes dela (as puladas não, cada uma marcada por si — o toque marca aquela vez). Atrasada: aberta
+  com o dia passado, ou a hora passada há mais de 2 h (como no Hoje). Sem dia nenhum, não aparece.
+- **O novelo vivo** (`Orb`, `rememberIdleMotion`): parado, a costura gira devagar (uma volta a cada 48 s), o fio de
+  fora respira (7 s) e as linhas do novelo balançam ±3,5° (11 s). Começa do desenho parado (a abertura pousa nele
+  sem pulo), some ao toque e volta devagar; ~30 quadros por segundo e só redesenha o botão. Com "remover
+  animações" do Android, nada se mexe. Usa `withInfiniteAnimationFrameNanos`: nos testes (que esperam a tela
+  parar) ela não roda.
+- Testes: `AgendaTest`, `CalendarScreenTest` (prints `100`–`102`), `IdleMotionTest`.
+
 ## Hoje que olha adiante, "Vale adiantar" e "Hoje" à mão (1.83.0, 2026-11-22)
 
 Pedidos do Miguel depois da 1.82.0: o Hoje mostrar também os próximos dias e apontar o que vale adiantar (o que,

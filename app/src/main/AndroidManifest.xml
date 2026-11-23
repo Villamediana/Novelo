@@ -74,6 +74,15 @@
                 <data android:host="novelo.simplyonegoal.com" />
                 <data android:path="/web/link" />
             </intent-filter>
+            <!-- A friend's invite (1.84): the link that came in a message opens here, to accept. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="novelo.simplyonegoal.com" />
+                <data android:path="/web/amigo" />
+            </intent-filter>
         </activity>
 
         <!-- The icon on the phone, one per accent (LauncherIcon turns on the one she chose). The
