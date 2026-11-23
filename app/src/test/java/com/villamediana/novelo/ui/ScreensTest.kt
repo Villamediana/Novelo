@@ -997,8 +997,16 @@ class ScreensTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Dias da semana").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Dias da semana").performClick()
         compose.waitUntil(3_000) { compose.onAllNodesWithTag("repeat-day-1").fetchSemanticsNodes().isNotEmpty() }
-        // Two days that aren't today's (today's comes chosen: a tap on it would take it out).
-        val (a, b) = (1..7).filter { it != LocalDate.now(zone).dayOfWeek.value }.take(2)
+        // Two days that aren't the reminder's (it comes chosen: a tap on it would take it out). It is today's,
+        // or tomorrow's once today's hour for it has gone by (this failed in the evening).
+        val chosen = runBlocking {
+            withTimeout(5_000) {
+                var at = graph.db.entries().get(id)!!.remindAt
+                while (at == null) { kotlinx.coroutines.delay(20); at = graph.db.entries().get(id)!!.remindAt }
+                java.time.Instant.ofEpochMilli(at).atZone(zone).dayOfWeek.value
+            }
+        }
+        val (a, b) = (1..7).filter { it != chosen }.take(2)
         compose.onNodeWithTag("repeat-day-$a").performClick()
         compose.onNodeWithTag("repeat-day-$b").performClick()
         compose.mainClock.advanceTimeBy(500)

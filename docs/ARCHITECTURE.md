@@ -1107,3 +1107,13 @@ Android congelava o app e o download caía no meio ("A conexão caiu"). Liga só
 `./gradlew :app:testDebugUnitTest`: Recall, Brain, Keeper, o caminho inteiro do Mind com motores falsos,
 Api contra MockWebServer, Wav/Pieces, o atualizador (copiado do FreeSong) e `ScreensTest`: o app
 real com a API num MockWebServer, que salva os prints de cada tela em `app/build/novelo-shots`.
+
+## Rodada de correções (1.84.1)
+
+- **Atualizador**: "Tentar de novo" tocado logo depois de uma falha era ignorado (o trabalho que falhou
+  ainda terminava): uma falha libera na hora (`Updates.update`). Era o `aCorruptedDownloadIsThrownAwayAndSaysSo`
+  que "falhava sob carga".
+- **Backup do Android**: as notas só vão pra nuvem com a cópia cifrada pela trava de tela
+  (`disableIfNoEncryptionCapabilities` em `data_extraction_rules.xml`).
+- `ScreensTest.aReminderThatComesBackSetByHand` falhava à noite: o lembrete padrão já é amanhã, e o
+  teste achava que o dia marcado era hoje. Agora lê o dia do lembrete.
