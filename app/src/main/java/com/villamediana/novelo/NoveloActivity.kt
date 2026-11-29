@@ -129,6 +129,12 @@ class NoveloActivity : androidx.fragment.app.FragmentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onStart() {
+        super.onStart()
+        // On screen is when Android lets the "Novelo" command take the microphone: it comes back here if it was stopped.
+        com.villamediana.novelo.wake.WakeService.sync(this)
+    }
+
     override fun onStop() {
         super.onStop()
         // The icon on the phone in her accent: changed when she leaves, not under her finger.

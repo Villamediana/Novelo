@@ -1,0 +1,60 @@
+p00	Diga só a palavra "Novelo".
+p01	Diga só "Novelo", como quem chama alguém.
+p02	Diga só "Novelo!", chamando de longe, alto.
+p03	Diga só "Novelo", bem baixinho, quase sussurrando.
+p04	Diga só "Novelo", rápido.
+p05	Diga só "Novelo", devagar.
+p06	Diga só "Novelo?", como pergunta.
+p07	Diga só "Novelo!", animado.
+p08	Diga só "Novelo", cansado, com sono.
+p09	Diga só "Novelo", firme, dando uma ordem.
+p10	Diga só "Ei, Novelo".
+p11	Diga só "Oi, Novelo".
+p12	Diga só "Ô Novelo".
+p13	Diga só "Novelo", com sotaque carioca.
+p14	Diga só "Novelo", com sotaque nordestino.
+p15	Diga só "Novelo", com sotaque gaúcho.
+p16	Diga só "Novelo", com sotaque mineiro.
+p17	Diga só "Novelo", com sotaque paulista do interior.
+p18	Diga só "Novelo", com sotaque de Portugal.
+p19	Diga só "Novelo", com sotaque espanhol.
+p20	Diga só "Novelo", com a boca meio cheia, distraído.
+p21	Diga só "Novelo", enquanto anda, um pouco ofegante.
+p22	Diga só "Novelo", impaciente, pela segunda vez.
+p23	Diga só "Novelo", carinhoso.
+p24	Diga só "Novelo", com voz grave.
+p25	Diga só "Novelo", com voz aguda.
+p26	Diga só "Novelo", como criança.
+p27	Diga só "Novelo", como uma pessoa idosa.
+p28	Diga só "No-ve-lo", separando um pouco as sílabas.
+p29	Diga só "Novelo", arrastando o final.
+n00	Diga só "novela".
+n01	Diga só "a novela das nove".
+n02	Diga só "modelo".
+n03	Diga só "cabelo".
+n04	Diga só "nove".
+n05	Diga só "novembro".
+n06	Diga só "Marcelo".
+n07	Diga só "novidade".
+n08	Diga só "ao vê-lo".
+n09	Diga só "no velório".
+n10	Diga só "martelo".
+n11	Diga só "castelo".
+n12	Diga só "amarelo".
+n13	Diga só "nuvem".
+n14	Diga só "novato".
+n15	Diga só "Nobel".
+n16	Diga só "eu nivelo".
+n17	Diga só "o novo".
+n18	Diga só "novena".
+n19	Diga só "lembra de comprar pão".
+n20	Diga só "que horas são".
+n21	Diga só "obrigado".
+n22	Diga só "vi na novela ontem".
+n23	Diga só "cortei o cabelo".
+n24	Diga só "nove e meia".
+n25	Diga só "não vou vê-lo hoje".
+n26	Diga só "Novaes".
+n27	Diga só "nada de novo".
+n28	Diga só "olá".
+n29	Diga só "está bom".

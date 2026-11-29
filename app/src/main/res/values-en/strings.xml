@@ -618,4 +618,29 @@
     <string name="share_invite_first">Invite someone</string>
     <string name="shared">Shared</string>
     <string name="shared_here">here</string>
+    <!-- Comando de voz (1.85) -->
+    <string name="channel_wake">Voice command</string>
+    <string name="voice_title">Voice command</string>
+    <string name="voice_wake">Listen for “Novelo”</string>
+    <string name="voice_wake_on">With the phone locked or the app closed, say “Novelo” and ask.</string>
+    <string name="voice_wake_off">Off</string>
+    <string name="voice_summary_on">On · say “Novelo”</string>
+    <string name="voice_summary_off">Off</string>
+    <string name="voice_talk_now">Talk now</string>
+    <string name="voice_talk_now_sub">Without the word, to try it</string>
+    <string name="voice_about">The word is heard only on the phone; nothing leaves it before “Novelo”. Then the conversation goes to Novelo, is short and ends by itself. What you ask shows in the app as always.</string>
+    <string name="wake_listening">Say “Novelo”</string>
+    <string name="wake_talking">Talking to Novelo</string>
+    <string name="wake_hang_up">Hang up</string>
+    <string name="wake_turn_off">Turn off</string>
+    <string name="wake_title">Voice command</string>
+    <string name="wake_come_back">Tap for Novelo to listen for “Novelo” again</string>
+    <string name="wake_offline">No internet right now. Try again in a moment.</string>
+    <string name="wake_failed">Couldn’t talk right now. Try again in a moment.</string>
+    <string name="live_instructions">You are the voice of Novelo, the app where the person keeps tasks, reminders, notes, a diary and medicines. They called you by saying “Novelo”, without looking at the screen.\nSpeak little: very short sentences, always in the language they speak.\nAny request — writing something down, remembering, creating or changing a task, marking it done, asking about their things, the day, the agenda — you hand over to the app and wait in silence. Never make up the result or say it is done before it arrives.\nWhen the result arrives, say what matters in one short sentence. Don’t offer more help and don’t ask if they need anything else.\nIf they only thank you or say goodbye, answer with a word or two.</string>
+    <string name="live_greet">Say only “Hi” now, nothing else.</string>
+    <string name="live_not_heard">I couldn’t hear the request.</string>
+    <string name="live_still_going">Still organizing; it shows in the app when it’s ready.</string>
+    <string name="live_done">Done.</string>
+    <string name="live_nothing">I found nothing about that.</string>
 </resources>

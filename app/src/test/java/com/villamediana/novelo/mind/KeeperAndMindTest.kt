@@ -327,6 +327,26 @@ class KeeperAndMindTest {
     }
 
     @Test
+    fun whatTheVoiceCommandHeardGoesThroughTheLineAndItsAnswerComesBackToTheCall() = runBlocking {
+        val thinker = FakeThinker(ArrayDeque(listOf("""{"reply":"Anotei: comprar o bico da mamadeira.","create":[{"kind":"task","title":"Comprar o bico da mamadeira"}]}""")))
+        val ears = FakeEars("não deveria ouvir")
+        val m = mind(ears, thinker)
+        val got = m.spoken("lembra de comprar o bico da mamadeira") as MindState.Answer
+        assertEquals("Anotei: comprar o bico da mamadeira.", got.reply)
+        // Spoken, not written: the model reads what she said; nothing is heard again (it is already words).
+        assertTrue(thinker.prompts.single().contains("lembra de comprar o bico da mamadeira"))
+        assertEquals(0, ears.heard)
+        val c = db.captures().get(got.captureId)!!
+        assertEquals("voice", c.source)
+        assertEquals(Capture.DONE, c.state)
+        assertEquals("Comprar o bico da mamadeira", db.entries().get(got.outcomes.single().entryId)!!.title)
+        // And it is what the app shows when she opens it, like anything said.
+        assertEquals(got.captureId, (m.state.value as MindState.Answer).captureId)
+        // Nothing said: nothing asked.
+        assertNull(m.spoken("   "))
+    }
+
+    @Test
     fun oneStopIsEnoughAndTheWorkKeepsTheAppGoing() = runBlocking {
         val ears = FakeEars("lembrar de comprar pão")
         val thinker = FakeThinker(ArrayDeque(listOf("""{"reply":"Anotei.","create":[{"kind":"task","title":"Comprar pão"}]}""")))

@@ -13,6 +13,8 @@ object Notifications {
     const val CHANNEL_DONE = "done"
     const val CHANNEL_MEDS = "meds"
     const val CHANNEL_ALARM = "alarm"
+    /** "Novelo" with the phone locked (1.85): the listening one, quiet, and what the command has to say. */
+    const val CHANNEL_WAKE = "wake"
 
     const val ID_MIC = 1001
     const val ID_DONE = 1002
@@ -20,6 +22,9 @@ object Notifications {
     const val ID_UPDATED = 3002
     const val ID_UPDATE_DOWNLOAD = 3003
     const val ID_ALARM = 1003
+    const val ID_WAKE = 1004
+    const val ID_WAKE_BACK = 1005
+    const val ID_WAKE_TOLD = 1006
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -31,6 +36,7 @@ object Notifications {
                 NotificationChannel(CHANNEL_UPDATES, t(R.string.channel_updates), NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(CHANNEL_DONE, t(R.string.channel_done), NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(CHANNEL_MEDS, t(R.string.channel_meds), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CHANNEL_WAKE, t(R.string.channel_wake), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
                 // The alarm makes its own sound and buzz (AlarmService): the channel only shows it, over everything.
                 NotificationChannel(CHANNEL_ALARM, t(R.string.channel_alarm), NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(null, null)
