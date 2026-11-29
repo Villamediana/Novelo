@@ -100,7 +100,8 @@ fun SettingsScreen(nav: Nav, openAi: Boolean = false, openFriends: Boolean = fal
             // only to who isn't all on it (her API, the model on the phone) or can't be any more.
             if (intelligenceShown(s, novelo)) Fold(t(R.string.ai_title), ai.first, ai.second, open == Part.AI, { toggle(Part.AI) }) { IntelligenceSection() }
             // "Novelo" with the phone locked (1.85): only where there is a server (the conversation goes through it).
-            if (graph.server.available && novelo) {
+            // Paused since 1.85.5 (WakePrefs.ENABLED): not shown.
+            if (com.villamediana.novelo.wake.WakePrefs.ENABLED && graph.server.available && novelo) {
                 Fold(t(R.string.voice_title), voiceSummary(), false, open == Part.VOICE, { toggle(Part.VOICE) }) { VoiceSection() }
             }
             // The Novelo on the computer (writing there, everything in step): only where there is a server.

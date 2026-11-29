@@ -71,6 +71,7 @@ import com.villamediana.novelo.ui.components.paper
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -1908,7 +1909,28 @@ class ScreensTest {
     }
 
     @Test
+    fun theVoiceCommandIsPausedHiddenAndOffEvenForWhoHadItOn() {
+        // 1.85.5: paused. Someone who had it on before the update: off, and nothing turns it on again.
+        val app = graph.appContext as android.app.Application
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS)
+        app.getSharedPreferences("wake", android.content.Context.MODE_PRIVATE).edit().putBoolean("on", true).commit()
+        assertFalse(com.villamediana.novelo.wake.WakePrefs.ENABLED)
+        assertFalse(com.villamediana.novelo.wake.WakePrefs.on(app))
+        com.villamediana.novelo.wake.WakeService.sync(app)
+        assertFalse(app.getSharedPreferences("wake", android.content.Context.MODE_PRIVATE).getBoolean("on", true))
+        com.villamediana.novelo.wake.WakePrefs.set(app, true)
+        assertFalse(com.villamediana.novelo.wake.WakePrefs.on(app))
+        assertNull(org.robolectric.Shadows.shadowOf(app).nextStartedService)
+        // Ajustes has no "Comando de voz".
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { SettingsScreen(Nav()) } }
+        compose.mainClock.advanceTimeBy(600)
+        assertTrue(compose.onAllNodesWithText("Comando de voz").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun theVoiceCommandIsTurnedOnInItsSection() {
+        // Paused since 1.85.5: comes back with WakePrefs.ENABLED.
+        org.junit.Assume.assumeTrue(com.villamediana.novelo.wake.WakePrefs.ENABLED)
         val app = graph.appContext as android.app.Application
         org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS)
         com.villamediana.novelo.wake.WakePrefs.set(app, false)
