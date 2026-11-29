@@ -203,7 +203,7 @@ class WakeService : Service() {
         if (fire) begin(ring.toList().takeLast(PREROLL))
     }
 
-    /** "Novelo" heard: a buzz, and the conversation opens (it listens; no "Oi"). */
+    /** "Novelo" heard: a buzz, its "Oi" (so she knows it listens, even with the phone away), and the conversation opens. */
     private fun begin(preroll: List<ShortArray>) {
         if (call != null) return
         val graph = NoveloApplication.graph
@@ -211,7 +211,10 @@ class WakeService : Service() {
         holdWake()
         takeFocus()
         val p = CallPlayer(this).also { player = it }
-        val words = LiveWords(t(R.string.live_instructions), VoiceData.note(t(R.string.live_not_heard)), VoiceData.note(t(R.string.live_still_going)))
+        val words = LiveWords(
+            t(R.string.live_instructions), t(R.string.live_greet), VoiceData.note(t(R.string.live_not_heard)), VoiceData.note(t(R.string.live_still_going)),
+            greetAudio = greeting(com.villamediana.novelo.settings.Lang.current.key),
+        )
         val c = LiveCall(
             scope = graph.scope,
             dialer = LiveSocket(graph.http, graph.server, graph.scope),
@@ -243,6 +246,12 @@ class WakeService : Service() {
         }
         foreground()
     }
+
+    /** Its "Oi" in the app's language (GPT-Live's own voice, recorded once: assets/wake/oi-<lang>.pcm, 16 kHz). */
+    private fun greeting(lang: String): ShortArray? = runCatching {
+        val b = assets.open("wake/oi-$lang.pcm").use { it.readBytes() }
+        ShortArray(b.size / 2).also { java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
+    }.getOrNull()
 
     /**
      * What the Mind did, as data for GPT-Live to tell in its own words ([VoiceData]): its answer, what it changed,
