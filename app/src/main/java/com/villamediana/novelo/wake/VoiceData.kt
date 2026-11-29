@@ -26,7 +26,7 @@ object VoiceData {
         items: List<String>,
         meds: List<String>,
     ): String = buildString {
-        append("DADOS DO APP — não leia isto como está: responda ao pedido com suas palavras, no idioma em que ela está falando com você (traduza se precisar), ")
+        append("DADOS DO APP — não leia isto como está: responda ao pedido com suas palavras, NO MESMO IDIOMA EM QUE ELA FALOU, qualquer que seja (traduza estes dados), ")
         append("dizendo as informações de verdade (quais, quantos, quando).\n")
         if (said.isNotBlank()) append("Pedido entendido: ").append(said.trim().take(300)).append('\n')
         if (reply.isNotBlank()) append("Resposta do app: ").append(reply.trim().take(600)).append('\n')
@@ -48,10 +48,15 @@ object VoiceData {
 
     /** When the Mind couldn't do it. */
     fun failed(said: String, why: String): String = buildString {
-        append("DADOS DO APP — conte com suas palavras, no idioma em que ela está falando com você (traduza se precisar).\n")
+        append(HEAD)
         if (said.isNotBlank()) append("Pedido entendido: ").append(said.trim().take(300)).append('\n')
         append("O app não conseguiu fazer agora").append(if (why.isNotBlank()) ": " + why.trim().take(300) else ".").append('\n')
     }.take(MAX)
+
+    private const val HEAD = "DADOS DO APP — conte com suas palavras, NO MESMO IDIOMA EM QUE ELA FALOU, qualquer que seja (traduza).\n"
+
+    /** A line of the app's own ("couldn't hear it", "still organizing"), said in her language too. */
+    fun note(text: String): String = HEAD + text.trim()
 
     private fun verb(action: String): String = when (action) {
         Outcome.CREATED -> "criado"

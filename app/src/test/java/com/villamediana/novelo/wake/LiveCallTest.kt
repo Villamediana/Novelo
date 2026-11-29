@@ -18,7 +18,7 @@ import org.junit.Test
 
 /**
  * The voice command's conversation, rule by rule, against a made-up server (the real protocol is tested on the
- * server's side, test/live.test.js): the "Oi" only when she paused, what she said handed to the Mind, the result
+ * server's side, test/live.test.js): it listens without a word ("Oi" gone in 1.85.3), what she said handed to the Mind, the result
  * said, and the hang-up when it is quiet — each second of GPT-Live is billed.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,7 +41,7 @@ class LiveCallTest {
         override fun stop() { stopped = true }
     }
 
-    private class Call(scope: TestScope, val headset: Boolean = false, oi: ShortArray? = null, val mind: suspend (String) -> String = { "Anotei: $it." }) {
+    private class Call(scope: TestScope, val headset: Boolean = false, val mind: suspend (String) -> String = { "Anotei: $it." }) {
         val link = FakeLink()
         lateinit var events: LiveEvents
         val sound = FakeSound(headset)
@@ -51,7 +51,7 @@ class LiveCallTest {
         val call = LiveCall(
             scope = scope.backgroundScope,
             dialer = { e -> events = e; link },
-            words = LiveWords("Você é a voz do Novelo.", "Diga agora apenas \"Oi\".", "Não consegui ouvir.", "Ainda estou organizando.", greetAudio = oi),
+            words = LiveWords("Você é a voz do Novelo.", "Não consegui ouvir.", "Ainda estou organizando."),
             sound = sound,
             ask = { said -> asked += said; mind(said) },
             clock = { scope.testScheduler.currentTime },
@@ -69,7 +69,7 @@ class LiveCallTest {
         c.events.text("""{"type":"novelo.ready","session":"live_1","max_s":150}"""); runCurrent()
     }
 
-    @Test fun calledAndPausedItSaysOiHandsTheRequestToTheMindSaysTheResultAndHangsUp() = runTest {
+    @Test fun calledItListensHandsTheRequestToTheMindSaysTheResultAndHangsUp() = runTest {
         val c = Call(this)
         c.call.start(List(12) { voice })
         runCurrent()
@@ -79,15 +79,14 @@ class LiveCallTest {
         val start = c.link.of("start").single()
         assertEquals("Você é a voz do Novelo.", start["instructions"]!!.jsonPrimitive.content)
         assertEquals("16000", start["rate"]!!.jsonPrimitive.content)
-        // She paused after "Novelo": it says "Oi"; what the microphone heard while it opened goes at once.
+        // She paused after "Novelo": nothing is said (no "Oi", 1.85.3), it listens; what the microphone heard while it
+        // opened goes at once.
         feed(c, quiet, 5)
         c.events.text("""{"type":"novelo.ready","session":"live_1","max_s":150}"""); runCurrent()
-        assertEquals(1, c.link.of("session.instructions.append").size)
+        assertTrue(c.link.of("session.instructions.append").isEmpty())
         assertEquals(12 + 5, c.link.audio.size)
-        // Its "Oi" is played.
-        c.events.binary(loud()); runCurrent()
-        assertEquals(1, c.sound.played.size)
         feed(c, quiet, 8)
+        assertTrue(c.sound.played.isEmpty())
         // She asks; GPT-Live hears it and hands it over when she is done.
         feed(c, voice, 20)
         c.events.text("""{"type":"session.input_transcript.delta","delta":"Novelo,","start_ms":2000,"end_ms":2200}""")
@@ -113,59 +112,22 @@ class LiveCallTest {
         assertFalse(c.call.active)
     }
 
-    @Test fun aCommandInOneBreathHasNoOi() = runTest {
+    @Test fun aCommandInOneBreathGoesWholeWhenItOpens() = runTest {
         val c = Call(this)
         c.call.start(List(12) { voice })
         runCurrent()
+        assertEquals(1, c.confirmed)
         c.events.opened(); runCurrent()
-        // She goes on talking right after "Novelo", while it opens.
+        // She goes on talking right after "Novelo", while it opens: all of it goes once it is ready, nothing is said.
         feed(c, voice, 10)
         c.events.text("""{"type":"novelo.ready"}"""); runCurrent()
         assertTrue(c.link.of("session.instructions.append").isEmpty())
         assertEquals(22, c.link.audio.size)
-    }
-
-    @Test fun itsOiIsPlayedOnThePhoneAtOnceWhileTheSessionOpensAndNotAskedOfGptLive() = runTest {
-        val oi = ShortArray(5_440) { i -> if (i % 2 == 0) 4000 else -4000 } // 0.34 s
-        val c = Call(this, oi = oi)
-        c.call.start(List(12) { voice })
-        runCurrent()
-        c.events.opened(); runCurrent()
-        // A quarter of a second of quiet after "Novelo": the "Oi" plays, before the server is even ready.
-        feed(c, quiet, 2)
-        assertTrue(c.sound.played.isEmpty())
-        feed(c, quiet, 1)
-        assertEquals(1, c.sound.played.size)
-        // While it plays, what the microphone hears (its own voice) goes as silence.
-        feed(c, voice, 3)
-        c.events.text("""{"type":"novelo.ready"}"""); runCurrent()
-        assertTrue(c.link.of("session.instructions.append").isEmpty())
-        val sentWhileOi = c.link.audio.drop(12 + 3)
-        assertTrue(sentWhileOi.isNotEmpty() && sentWhileOi.all { b -> b.all { it == 0.toByte() } })
-        c.call.hangUp(); runCurrent()
-    }
-
-    @Test fun whenItIsAlreadyKnownWhetherSheWentOnTalkingItsOiComesAtOnceOrNot() = runTest {
-        for (spoke in listOf(false, true)) {
-            val c = Call(this, oi = ShortArray(5_440) { 1000 })
-            c.call.start(List(20) { voice }, spoke = spoke)
-            runCurrent()
-            assertEquals(1, c.confirmed)
-            assertEquals(if (spoke) 0 else 1, c.sound.played.size)
-            c.call.hangUp(); runCurrent()
-        }
-    }
-
-    @Test fun inOneBreathItsOiIsNotPlayedEither() = runTest {
-        val c = Call(this, oi = ShortArray(5_440) { 1000 })
-        c.call.start(List(12) { voice })
-        runCurrent()
-        feed(c, voice, 6)
         assertTrue(c.sound.played.isEmpty())
         c.call.hangUp(); runCurrent()
     }
 
-    @Test fun oiAndNothingMoreHangsUpAfterAFewSeconds() = runTest {
+    @Test fun calledAndNothingMoreHangsUpAfterAFewSeconds() = runTest {
         val c = Call(this)
         c.call.start(emptyList())
         runCurrent()

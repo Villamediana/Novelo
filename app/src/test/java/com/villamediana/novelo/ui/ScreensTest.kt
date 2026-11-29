@@ -1916,7 +1916,8 @@ class ScreensTest {
         try {
             compose.onNodeWithText("Ouvir “Novelo”").assertExists()
             compose.onNodeWithText("Desligado").assertExists()
-            compose.onNodeWithText("Conversar agora").assertExists()
+            // No "Conversar agora" (1.85.3): only the word opens a conversation.
+            assertTrue(compose.onAllNodesWithText("Conversar agora").fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("voice-wake").performClick()
             compose.waitUntil(5_000) { com.villamediana.novelo.wake.WakePrefs.on(app) }
             compose.onNodeWithText("Com o celular bloqueado", substring = true).assertExists()

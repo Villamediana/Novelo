@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -33,10 +31,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.villamediana.novelo.R
 import com.villamediana.novelo.settings.t
 import com.villamediana.novelo.ui.components.Group
-import com.villamediana.novelo.ui.components.NoveloIcons
 import com.villamediana.novelo.ui.theme.NoveloColors
 import com.villamediana.novelo.wake.WakePrefs
-import com.villamediana.novelo.wake.WakeService
 
 /**
  * Ajustes › Comando de voz (1.85): "Novelo" with the phone locked, and a conversation right now to try it.
@@ -92,7 +88,6 @@ fun VoiceSection() {
                 )
             }
         },
-        { Line(t(R.string.voice_talk_now), t(R.string.voice_talk_now_sub), onClick = { if (hasMic(context)) WakeService.talkNow(context) else ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }, trailing = { Icon(NoveloIcons.Chevron, null, tint = NoveloColors.TextFaint, modifier = Modifier.size(18.dp)) }) },
     )
     Text(t(R.string.voice_about), style = MaterialTheme.typography.bodySmall, color = NoveloColors.TextMuted, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp))
 }
