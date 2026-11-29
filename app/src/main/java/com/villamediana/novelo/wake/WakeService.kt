@@ -33,6 +33,8 @@ import com.villamediana.novelo.Notifications
 import com.villamediana.novelo.R
 import com.villamediana.novelo.audio.MicService
 import com.villamediana.novelo.mind.MindState
+import com.villamediana.novelo.mind.Brain
+import com.villamediana.novelo.data.Outcome
 import com.villamediana.novelo.settings.t
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -221,7 +223,7 @@ class WakeService : Service() {
             dialer = LiveSocket(graph.http, graph.server, graph.scope),
             words = words,
             sound = p,
-            ask = { said -> speakable(graph.mind.spoken(said)) },
+            ask = { said -> voiceData(said, graph.mind.spoken(said)) },
             ended = { end -> ended(end) },
             confirmed = { buzz(longArrayOf(0, 45), intArrayOf(0, 200)) },
         )
@@ -260,10 +262,31 @@ class WakeService : Service() {
         ShortArray(b.size / 2).also { java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
     }.getOrNull()
 
-    /** What the Mind did, in words to be said (its answer, without the marks that are for the screen). */
-    private fun speakable(s: MindState?): String = when (s) {
-        is MindState.Answer -> Speak.of(s.reply).ifBlank { if (s.outcomes.isNotEmpty()) t(R.string.live_done) else t(R.string.live_nothing) }
-        is MindState.Problem -> s.message.ifBlank { t(R.string.wake_failed) }
+    /**
+     * What the Mind did, as data for GPT-Live to tell in its own words ([VoiceData]): its answer, what it changed,
+     * and the items and medicines that answer — what the screen shows as cards under the answer.
+     */
+    private suspend fun voiceData(said: String, s: MindState?): String = when (s) {
+        is MindState.Answer -> {
+            val db = NoveloApplication.graph.db
+            val zone = java.time.ZoneId.systemDefault()
+            val now = System.currentTimeMillis()
+            val done = s.outcomes.map { o ->
+                VoiceData.Done(o.action, if (o.action == Outcome.DELETED) null else db.entries().get(o.entryId)?.let { Brain.line(it, zone, now) })
+            }
+            val doneIds = s.outcomes.mapTo(HashSet()) { it.entryId }
+            val shownIds = s.shown.filter { it !in doneIds }
+            val byId = db.entries().getAll(shownIds).associateBy { it.id }
+            val items = shownIds.mapNotNull(byId::get).map { Brain.line(it, zone, now, long = true, bodyMax = 160) } +
+                listOfNotNull(s.photos.size.takeIf { it > 0 }?.let { "$it foto(s) que respondem: estão no app" })
+            val medIds = (s.shownMeds + s.meds).distinct()
+            val meds = if (medIds.isEmpty()) emptyList() else {
+                val taken = db.meds().allTaken()
+                medIds.mapNotNull { db.meds().get(it) }.map { Brain.medLine(it, taken, zone, now) }
+            }
+            VoiceData.of(s.said.ifBlank { said }, Speak.of(s.reply), done, items, meds)
+        }
+        is MindState.Problem -> VoiceData.failed(said, s.message)
         else -> t(R.string.live_still_going)
     }
 
@@ -337,10 +360,11 @@ class WakeService : Service() {
         /** The wake word model (tools/wake: livekit-wakeword fine-tuned on "Novelo"). */
         const val MODEL = "wake/novelo.onnx"
         /**
-         * The detector's line, for so many 80 ms blocks in a row (tools/wake/RESULT.md): no false wake in 3¾ h of
-         * held-out speech and noise, 87% of natural voices' "Novelo" heard even low under talk.
+         * The detector's line, for so many 80 ms blocks in a row (tools/wake/RESULT.md, 1.85.2): 96% of natural
+         * voices' "Novelo" heard even low under talk, ~98% said to the phone in a quiet room; about one false wake
+         * in four hours of nonstop talk and noise (it opens a call that closes by itself in ~6 s).
          */
-        const val THRESHOLD = 0.7f
+        const val THRESHOLD = 0.6f
         const val PATIENCE = 2
         const val REFRACTORY_MS = 2_000L
         private const val ACTION_PAUSE = "com.villamediana.novelo.wake.PAUSE"

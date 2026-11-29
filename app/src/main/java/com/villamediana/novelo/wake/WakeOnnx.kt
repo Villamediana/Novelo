@@ -12,7 +12,11 @@ import java.nio.LongBuffer
  * 80 ms (1280 samples at 16 kHz) it takes the new audio and its own state, and gives a score 0..1 calibrated so
  * that 0.5 means about half a false alarm an hour. A few ms a step on a phone's core; nothing leaves the phone.
  */
-class WakeOnnx(model: ByteArray) : AutoCloseable {
+class WakeOnnx(
+    model: ByteArray,
+    /** False: the model runs on every block, even in silence (tests compare with it). */
+    private val sleeps: Boolean = true,
+) : AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession = env.createSession(
         model,
@@ -31,6 +35,10 @@ class WakeOnnx(model: ByteArray) : AutoCloseable {
     private val warm: Map<String, OnnxTensor>
     private var quietBlocks = 0
     private var asleep = false
+    /** The room's own noise (RMS), followed as it goes: quick down, slow up. */
+    private var noise = 30.0
+    /** The last blocks skipped while asleep: the start of a word said softly may be in them. */
+    private val skipped = ArrayDeque<ShortArray>()
 
     /** How many 80 ms steps really ran the model (the tests and the battery look at it). */
     var ran = 0L
@@ -42,24 +50,37 @@ class WakeOnnx(model: ByteArray) : AutoCloseable {
     }
 
     /**
-     * The score of the newest 80 ms (exactly [CHUNK] samples, 16 kHz mono). A room in silence costs nothing:
-     * after [QUIET_BLOCKS] quiet steps the model stops running, and when sound comes back it starts again from the
-     * state silence gives (what two seconds of silence leave it in, as in training).
+     * The score of the newest 80 ms (exactly [CHUNK] samples, 16 kHz mono). A quiet room costs nothing: after
+     * [QUIET_BLOCKS] quiet steps the model stops running; when sound comes back it starts again from the state
+     * silence gives (what two seconds of silence leave it in, as in training) and first hears the last [BACK]
+     * blocks it skipped. "Quiet" follows the room: close to its own noise (and under [QUIET]). In 1.85.1 it was a
+     * fixed line, and a "Novelo" said at a normal distance — the phone's VOICE_RECOGNITION microphone has no
+     * automatic gain, so that comes in soft — lost its start under it: 55% heard instead of 90% (RESULT.md).
      */
     fun feed(pcm: ShortArray): Float {
         require(pcm.size == CHUNK)
+        if (!sleeps) {
+            ran++
+            return step(pcm)
+        }
         var sum = 0.0
         for (v in pcm) sum += v.toDouble() * v
-        val quiet = kotlin.math.sqrt(sum / CHUNK) < QUIET
+        val rms = kotlin.math.sqrt(sum / CHUNK)
+        noise = if (rms < noise) noise * 0.9 + rms * 0.1 else noise * 0.995 + rms * 0.005
+        val quiet = rms < minOf(QUIET, maxOf(QUIET_MIN, noise * 2.0))
         quietBlocks = if (quiet) quietBlocks + 1 else 0
         if (quietBlocks > QUIET_BLOCKS) {
             asleep = true
+            skipped.addLast(pcm.copyOf())
+            while (skipped.size > BACK) skipped.removeFirst()
             return 0f
         }
         if (asleep) {
             asleep = false
             state.values.forEach { it.close() }
             state = warm.mapValues { copy(it.value) }
+            for (b in skipped) { ran++; step(b) }
+            skipped.clear()
         }
         ran++
         return step(pcm)
@@ -107,8 +128,12 @@ class WakeOnnx(model: ByteArray) : AutoCloseable {
     companion object {
         const val CHUNK = 1280
         const val WARMUP = 25
-        /** RMS (of 32768) under which a step is quiet: ~ −62 dBFS, far under a voice. */
+        /** RMS (of 32768) a quiet step stays under, whatever the room (~ −62 dBFS): a louder room never sleeps. */
         const val QUIET = 26.0
+        /** …and quiet is under twice the room's noise, never under this (~ −78 dBFS). */
+        const val QUIET_MIN = 4.0
+        /** Blocks skipped while asleep that the model hears on waking (~0.3 s: the start of the word). */
+        const val BACK = 4
         /** Quiet this long (2 s, the warm-up's length) and the model sleeps until sound. */
         const val QUIET_BLOCKS = 25
     }
