@@ -7,7 +7,7 @@ Como o detector do app (`app/src/main/java/com/villamediana/novelo/wake/WakeOnnx
 
 [livekit-wakeword](https://github.com/livekit/livekit-wakeword) (Apache 2.0): um encoder pré-treinado pra palavras de
 ativação, condicionado ao texto “Novelo” e ajustado (as 2 últimas camadas e a cabeça) com as nossas falas. Sai um ONNX
-com estado (80 ms por passo) calibrado pra nota 0,5 ≈ 0,5 alarme falso por hora. O app dispara com 0,7 em 2 blocos
+com estado (80 ms por passo) calibrado pra nota 0,5 ≈ 0,5 alarme falso por hora. O app dispara com 0,6 em 2 blocos
 seguidos (escolhido em `RESULT.md`) e já abre a conversa, sem conferir nada.
 
 A 1.85.0 tinha o openWakeWord em Kotlin + uma conferência pela transcrição do servidor; o benchmark do livekit-wakeword

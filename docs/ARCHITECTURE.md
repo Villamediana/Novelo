@@ -61,9 +61,11 @@ pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), en
   [livekit-wakeword](https://github.com/livekit/livekit-wakeword) (Apache 2.0): um encoder pré-treinado pra palavras de
   ativação, condicionado ao texto “Novelo” e ajustado com as nossas falas (`tools/wake`); um ONNX só, com estado, que a
   cada 80 ms (1280 amostras a 16 kHz) dá uma nota calibrada (0,5 ≈ meio alarme falso por hora). Roda no ONNX Runtime
-  do Android (`assets/wake/novelo.onnx`, KleidiAI desligado como no cliente deles); dispara com nota ≥ 0,7 em 2 blocos
-  seguidos: nos testes, nenhum disparo sozinho em 3¾ h de fala e ruído, 87% dos “Novelo” de vozes naturais mesmo
-  baixinhos no meio de conversa. Em silêncio (2 s abaixo de ~ −62 dBFS) o modelo nem roda; o primeiro som o acorda.
+  do Android (`assets/wake/novelo.onnx`, KleidiAI desligado como no cliente deles); dispara com nota ≥ 0,6 em 2 blocos
+  seguidos (1.85.2): 96% dos “Novelo” de vozes naturais mesmo baixinhos no meio de conversa, ~1 disparo sozinho em
+  4 h de fala e ruído. Num cômodo quieto o modelo dorme (2 s perto do ruído do próprio cômodo); o primeiro som o
+  acorda e ele ouve antes os ~0,3 s que pulou — na 1.85.1 a linha era fixa e cortava o começo do “Novelo” dito a
+  uma distância normal (o microfone VOICE_RECOGNITION não tem ganho automático): 55% em vez de 90%.
   A 1.85.0 usava o openWakeWord em Kotlin + uma conferência no servidor (`WakeCheck`): saíram.
 - **O treino** (`tools/wake`, LEIA-ME lá): “Novelo” em 19 vozes Piper e 8 vozes do gpt-realtime, parecidas como
   negativas (novela, modelo, cabelo, nove, Marcelo…), frases em português; o treino deles junta fala de fundo (LibriSpeech,
@@ -82,8 +84,14 @@ pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), en
   (pedido num fôlego só), nada de “Oi”: o que o microfone ouviu desde a palavra vai de uma vez quando abre. O GPT-Live decide quando ela
   terminou e **delega** (`session.delegation.created`); o app junta o que ela disse desde a última delegação (a
   transcrição do próprio GPT-Live, sem o “Novelo”) e manda pro `Mind.spoken` — uma captura `voice` com o texto,
-  pela fila normal, então a resposta e “O que você disse” aparecem no app como sempre — e devolve a resposta
-  (`Speak.of`, sem marcas de tela) como `session.commentary.append`, que ele diz. Sem fones, enquanto ele fala o
+  pela fila normal, então a resposta e “O que você disse” aparecem no app como sempre — e devolve **dados**, não uma
+  frase pronta (`wake/VoiceData.kt`, 1.85.2, pedido do Miguel: “o modelo devolve os dados, o GPT-Live interpreta e
+  fala”): o pedido entendido, a resposta do app, o que ele fez e os itens que respondem — o que a tela mostra como
+  cartões embaixo da resposta, com dias, horários e etapas (as mesmas linhas que o modelo vê, sem números nem
+  códigos) — como `session.commentary.append`; o GPT-Live conta com as palavras dele. Até a 1.85.1 ia só a frase
+  da resposta (“Aqui estão suas tarefas de hoje”), e a voz não dizia quais. As instruções mandam responder **no idioma em que
+  ela está falando**, e traduzir os dados quando vierem em outro (na 1.85.1 ele começou em português e passou pro
+  espanhol ao contar a resposta do app). Sem fones, enquanto ele fala o
   microfone vai como silêncio (a voz dele não volta pra ele). Desliga sozinho: 2,5 s de silêncio depois do
   resultado, 4 s numa conversa sem pedido, 6 s depois de um “Oi” sem resposta; o Mind tem 40 s; o servidor corta
   em 150 s. Duas vibrações curtas no fim; uma longa e uma notificação quando não deu (sem internet, limite do dia).

@@ -53,6 +53,34 @@ class WakeOnnxTest {
         }
     }
 
+    /**
+     * "Novelo" said at a normal distance comes in soft (the phone's VOICE_RECOGNITION microphone has no automatic
+     * gain): after a quiet room the model is asleep, and its start must not be lost — the score is the one the model
+     * gives running all along. (1.85.1's fixed line cut it: 55% of such words heard instead of 90%.)
+     */
+    @Test fun aSoftNoveloAfterAQuietRoomIsHeardAsIfTheModelHadNeverSlept() {
+        val word = wav("novelo_real.wav")
+        val peak = word.maxOf { kotlin.math.abs(it.toInt()) }.toDouble()
+        val gain = 32768 * Math.pow(10.0, -50 / 20.0) / peak
+        val noise = java.util.Random(1)
+        val room = 16000 * 3
+        val x = ShortArray(room + word.size) { i ->
+            val v = (if (i >= room) word[i - room] * gain else 0.0) + noise.nextGaussian() * 8.0
+            v.toInt().coerceIn(-32768, 32767).toShort()
+        }
+        fun best(sleeps: Boolean): Float = WakeOnnx(model(), sleeps).use { w ->
+            var b = 0f
+            for (i in 0 until x.size / 1280) b = maxOf(b, w.feed(x.copyOfRange(i * 1280, (i + 1) * 1280)))
+            if (sleeps) assertTrue("the room didn't put it to sleep (ran ${w.ran})", w.ran < x.size / 1280 - 20)
+            b
+        }
+        val awake = best(false)
+        val gated = best(true)
+        println("soft novelo: %.3f awake, %.3f with the gate".format(awake, gated))
+        assertEquals(awake.toDouble(), gated.toDouble(), 0.05)
+        assertTrue("soft \"Novelo\" scored $gated", gated >= WakeService.THRESHOLD)
+    }
+
     @Test fun silenceStaysQuietAndCostsNothingAndAVoiceAfterItIsHeardTheSame() {
         val x = wav("novelo_real.wav")
         val expected = Json.parseToJsonElement(String(javaClass.classLoader!!.getResourceAsStream("wake/novelo_real.json")!!.readBytes()))
