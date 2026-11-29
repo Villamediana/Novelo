@@ -44,18 +44,33 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Her choice: the "Novelo" command on or off (kept where a receiver can read it at boot, without waiting). */
 object WakePrefs {
+    /**
+     * The "Novelo" command is paused (1.85.5, pedido do Miguel: "desativa por enquanto"): hidden in Ajustes, turned
+     * off on the phones that had it on, and nothing in the app turns it on again — the service doesn't start and no
+     * conversation opens. The work in progress (talking over it, the fixed prompt) waits in the branch voz-interromper.
+     * To bring it back: true here (and that branch merged).
+     */
+    const val ENABLED = false
+
     private const val ON = "on"
     private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences("wake", Context.MODE_PRIVATE)
     private val _on = MutableStateFlow<Boolean?>(null)
 
-    fun on(context: Context): Boolean = prefs(context).getBoolean(ON, false)
+    fun on(context: Context): Boolean = ENABLED && prefs(context).getBoolean(ON, false)
 
     fun flow(context: Context): StateFlow<Boolean?> = _on.also { if (it.value == null) it.value = on(context) }
 
     fun set(context: Context, on: Boolean) {
-        prefs(context).edit().putBoolean(ON, on).apply()
-        _on.value = on
+        val now = on && ENABLED
+        prefs(context).edit().putBoolean(ON, now).apply()
+        _on.value = now
         WakeService.sync(context)
+    }
+
+    /** Paused: what was on is off for good (when it comes back, she turns it on again herself). */
+    internal fun forget(context: Context) {
+        if (prefs(context).getBoolean(ON, false)) prefs(context).edit().putBoolean(ON, false).apply()
+        _on.value = false
     }
 }
 
@@ -90,6 +105,13 @@ class WakeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Paused (WakePrefs.ENABLED): nothing listens. Started anyway (Android bringing it back), it leaves at once, the
+        // right way (a service started in the foreground has to show itself before it goes).
+        if (!WakePrefs.ENABLED) {
+            foreground()
+            stop()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PAUSE -> {
                 WakePrefs.set(this, false)
@@ -205,7 +227,7 @@ class WakeService : Service() {
 
     /** "Novelo" heard: a buzz, its "Oi" (so she knows it listens, even with the phone away), and the conversation opens. */
     private fun begin(preroll: List<ShortArray>) {
-        if (call != null) return
+        if (call != null || !WakePrefs.ENABLED) return
         val graph = NoveloApplication.graph
         if (!graph.server.available) return
         holdWake()
@@ -372,6 +394,13 @@ class WakeService : Service() {
 
         /** In step with her choice: on (and allowed) → listening; off → gone. From the app, which is on screen. */
         fun sync(context: Context) {
+            // Paused: off on every phone (also the ones that had it on), the listening and the "tap to come back" gone.
+            if (!WakePrefs.ENABLED) {
+                WakePrefs.forget(context)
+                instance?.stop()
+                runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(Notifications.ID_WAKE_BACK) }
+                return
+            }
             val on = WakePrefs.on(context) && allowed(context)
             if (on) {
                 runCatching { ContextCompat.startForegroundService(context, Intent(context, WakeService::class.java)) }

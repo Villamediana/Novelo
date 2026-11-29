@@ -51,6 +51,13 @@ perde o lembrete.
 
 ## Comando de voz: “Novelo” com o celular bloqueado (1.85.0, 2026-11-29)
 
+> **Pausado na 1.85.5** (2026-11-29, pedido do Miguel: “desativa por enquanto”): `WakePrefs.ENABLED = false` esconde
+> “Comando de voz” em Ajustes, desliga nos celulares que estavam com ele ligado (o `sync` do app, ao abrir, apaga a
+> escolha, para o serviço e tira a notificação “toque pra voltar”) e nada no app religa — o serviço sai assim que
+> começa e nenhuma conversa abre. Nada mudou no servidor. O trabalho que estava em andamento (interromper falando por
+> cima com o cancelador de eco do celular, e as instruções fixas com o idioma do app como variável) ficou no branch
+> `voz-interromper`. Pra voltar: juntar esse branch, `ENABLED = true`, subir a versão.
+
 Pedido do Miguel: com o celular bloqueado ou o app fechado, dizer “Novelo” e pedir — “Novelo, lembra de comprar o
 bico da mamadeira” — com fones e o celular longe; ele entende quando ela terminou (sem cortar), faz pelo caminho
 normal, responde por voz no idioma dela e desliga sozinho. Quem conversa é o **GPT-Live** (`gpt-live-1` na Foundry),
