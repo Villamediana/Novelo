@@ -7,7 +7,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -56,21 +55,15 @@ interface CallSound {
 /** The words the session is opened with, in the app's language. */
 data class LiveWords(
     val instructions: String,
-    /** Appended right after the start when she paused after "Novelo": it says just "Oi". */
-    val greet: String,
     /** Said when her words didn't come through, and when the Mind takes longer than the call should wait. */
     val notHeard: String,
     val stillGoing: String,
     val voice: String = "marin",
-    /**
-     * Its own "Oi" (recorded once from GPT-Live, the same voice), played on the phone right away — the session
-     * takes ~1 s to open and ~1 s more to speak. Null: GPT-Live says it ([greet]) once the session is on.
-     */
-    val greetAudio: ShortArray? = null,
 )
 
 /**
- * A voice command (1.85): "Novelo" was heard; GPT-Live takes the conversation — it says "Oi", listens,
+ * A voice command (1.85): "Novelo" was heard; GPT-Live takes the conversation — it listens (the phone buzzed; no
+ * "Oi" since 1.85.3: the user found it uncomfortable),
  * knows when she is done, hands the work to the app (the normal path: [ask] runs the Mind, the same as
  * something written) and says the result; then the call ends by itself. Every second of it is billed, so
  * it never stays open for nothing: a short silence after the result, a longer one when nothing was asked,
@@ -104,7 +97,6 @@ class LiveCall(
         data object Tick : Ev
         data class Gather(val id: String, val offset: Long) : Ev
         data class Done(val id: String, val words: String) : Ev
-        data object Greet : Ev
     }
 
     private class Piece(val start: Long, val end: Long, val text: String)
@@ -124,7 +116,6 @@ class LiveCall(
     private var closingAt = 0L
     private var finished = false
     private val early = ArrayList<ShortArray>()
-    private var spokeSinceWake = false
     private val heard = ArrayList<Piece>()
     private var cut = -1L
     private var pending = 0
@@ -137,28 +128,18 @@ class LiveCall(
     private var userEver = false
     private var noise = 120.0
     private var voicedRun = 0
-    private var micSinceWake = 0
-    private var greeted = false
 
-    /**
-     * Starts the call. [preroll]: what the microphone heard from the word on (what she may have said at once).
-     * [spoke]: already known whether she went on talking after the word (null: the next moments of microphone say).
-     */
-    fun start(preroll: List<ShortArray>, spoke: Boolean? = null) {
+    /** Starts the call. [preroll]: what the microphone heard from the word on (what she may have said at once). */
+    fun start(preroll: List<ShortArray>) {
         if (active) return
         active = true
         confirmed()
-        if (spoke != null) {
-            spokeSinceWake = spoke
-            micSinceWake = GREET_AFTER
-        }
         t0 = clock()
         lastUser = t0
-        // The word itself (and what came just before): it goes first, so GPT-Live hears she called it. Whether
-        // she kept talking after it (a command in one breath: no "Oi") the microphone says from here on.
+        // The word itself (and what came just before): it goes first, so GPT-Live hears she called it (and a
+        // command said in one breath with it).
         early += preroll
         job = scope.launch { loop() }
-        if (spoke == false) events.trySend(Ev.Greet)
         ticker = scope.launch { while (true) { delay(TICK_MS); events.trySend(Ev.Tick) } }
         link = dialer.dial(object : LiveEvents {
             override fun opened() { events.trySend(Ev.Opened) }
@@ -185,13 +166,8 @@ class LiveCall(
                 })
                 is Ev.Text -> onText(e.text)
                 is Ev.Audio -> onAudio(e.pcm)
-                is Ev.Mic -> {
-                    onMic(e.chunk)
-                    // A moment after "Novelo" (~0.25 s): she didn't go on talking → its "Oi", from the phone, at once.
-                    if (++micSinceWake == GREET_AFTER && !spokeSinceWake && !greeted) greetHere()
-                }
+                is Ev.Mic -> onMic(e.chunk)
                 Ev.Wake -> lastUser = clock()
-                Ev.Greet -> if (!greeted) greetHere()
                 Ev.HangUp -> close()
                 Ev.Tick -> tick()
                 is Ev.Gather -> gather(e.id, e.offset)
@@ -214,9 +190,6 @@ class LiveCall(
         when (e.str("type")) {
             "novelo.ready" -> {
                 ready = true
-                if (!spokeSinceWake && !greeted && words.greetAudio == null) sendJson(buildJsonObject {
-                    put("type", "session.instructions.append"); put("delegation_id", JsonNull); put("content", words.greet)
-                })
                 // What was heard while it opened (her command, if she didn't wait), at once.
                 for (c in early) link?.send(pcm(c))
                 early.clear()
@@ -271,25 +244,13 @@ class LiveCall(
         val now = clock()
         // Out loud (no earphones), its own voice would come back in: while it speaks, silence goes instead.
         val echo = !sound.headset && now - lastModel < ECHO_TAIL_MS
-        if (!echo && voiced(chunk, learn = true)) {
-            lastUser = now
-            if (!ready) spokeSinceWake = true
-        }
+        if (!echo && voiced(chunk, learn = true)) lastUser = now
         if (!ready) {
             if (early.size < EARLY_MAX) early += if (echo) ShortArray(chunk.size) else chunk
             return
         }
         if (closing) return
         link?.send(if (echo) ByteArray(chunk.size * 2) else pcm(chunk))
-    }
-
-    /** Its "Oi" from the phone (the session may still be opening). Without the recording, GPT-Live says it when ready. */
-    private fun greetHere() {
-        val oi = words.greetAudio ?: return
-        greeted = true
-        sound.play(oi)
-        // Counted as its talk (the echo and the silence rules), for as long as the word lasts.
-        lastModel = clock() + oi.size * 1000L / RATE
     }
 
     /** The rules that end it — each second costs. */
@@ -365,7 +326,7 @@ class LiveCall(
         const val AFTER_RESULT_MS = 2_500L
         /** Talking without anything asked of the app ("obrigado", a question it answered itself). */
         const val AFTER_TALK_MS = 4_000L
-        /** "Oi" and nothing more: she called by mistake, or changed her mind. */
+        /** Called and nothing more: she called by mistake, or changed her mind. */
         const val NOTHING_SAID_MS = 6_000L
         /** The result goes in and takes a moment to be spoken: no hanging up in that moment. */
         const val RESULT_GRACE_MS = 2_000L
@@ -377,8 +338,6 @@ class LiveCall(
         const val ECHO_TAIL_MS = 350L
         const val CLOSE_WAIT_MS = 3_000L
         const val DRAIN_MS = 2_500L
-        /** Microphone chunks after "Novelo" before deciding on the "Oi" (3 × 80 ms). */
-        const val GREET_AFTER = 3
         /** About 10 s of audio kept while it opens. */
         const val EARLY_MAX = 125
         const val MIN_VOICE = 300.0

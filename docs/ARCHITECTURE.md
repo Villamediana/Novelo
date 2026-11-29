@@ -78,10 +78,7 @@ pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), en
   corta a rede com o celular dormindo).
 - **A conversa** (`wake/LiveCall.kt`, regras em ordem num canal só; `wake/LiveSocket.kt` pelo OkHttp): ouviu → uma
   vibração curta → WebSocket assinado em `/v1/live` (protocolo no `docs/PROTOCOLO.md` › 8 do novelo-server) →
-  `start` com as instruções do app (`R.string.live_instructions`, no idioma do app) → `novelo.ready` (~0,9 s). Se ela
-  parou depois do “Novelo”, o “Oi” toca na hora do próprio celular (a voz do GPT-Live gravada uma vez,
-  `assets/wake/oi-<idioma>.pcm`: a sessão leva ~1 s pra abrir e mais ~1 s pra falar); se ela continuou falando
-  (pedido num fôlego só), nada de “Oi”: o que o microfone ouviu desde a palavra vai de uma vez quando abre. O GPT-Live decide quando ela
+  `start` com as instruções do app (`R.string.live_instructions`, no idioma do app) → `novelo.ready` (~0,9 s). Ele não diz nada ao ser chamado — a vibração avisa que está ouvindo (o “Oi” saiu na 1.85.3: o Miguel achou desconfortável); o que o microfone ouviu desde a palavra (um pedido dito num fôlego só) vai de uma vez quando abre. O GPT-Live decide quando ela
   terminou e **delega** (`session.delegation.created`); o app junta o que ela disse desde a última delegação (a
   transcrição do próprio GPT-Live, sem o “Novelo”) e manda pro `Mind.spoken` — uma captura `voice` com o texto,
   pela fila normal, então a resposta e “O que você disse” aparecem no app como sempre — e devolve **dados**, não uma
@@ -89,21 +86,22 @@ pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), en
   fala”): o pedido entendido, a resposta do app, o que ele fez e os itens que respondem — o que a tela mostra como
   cartões embaixo da resposta, com dias, horários e etapas (as mesmas linhas que o modelo vê, sem números nem
   códigos) — como `session.commentary.append`; o GPT-Live conta com as palavras dele. Até a 1.85.1 ia só a frase
-  da resposta (“Aqui estão suas tarefas de hoje”), e a voz não dizia quais. As instruções mandam responder **no idioma em que
-  ela está falando**, e traduzir os dados quando vierem em outro (na 1.85.1 ele começou em português e passou pro
-  espanhol ao contar a resposta do app). Sem fones, enquanto ele fala o
+  da resposta (“Aqui estão suas tarefas de hoje”), e a voz não dizia quais. As instruções mandam responder **no mesmo idioma em que
+  ela acabou de falar, seja qual for** (não só os três do app; se ela trocar, ele troca), e traduzir os dados — a
+  regra vem no começo e de novo no fim das instruções, e em cada dado que o app manda (na 1.85.1 ele começou em
+  português e passou pro espanhol ao contar a resposta do app). Sem fones, enquanto ele fala o
   microfone vai como silêncio (a voz dele não volta pra ele). Desliga sozinho: 2,5 s de silêncio depois do
-  resultado, 4 s numa conversa sem pedido, 6 s depois de um “Oi” sem resposta; o Mind tem 40 s; o servidor corta
+  resultado, 4 s numa conversa sem pedido, 6 s quando foi chamado e ela não pediu nada; o Mind tem 40 s; o servidor corta
   em 150 s. Duas vibrações curtas no fim; uma longa e uma notificação quando não deu (sem internet, limite do dia).
   “Novelo” de novo durante a conversa é a mesma conversa.
-- **Custo** (testado no GPT-Live de verdade, `novelo-server/test/live-e2e.mjs`): “Oi” → pedido → resultado → fim
-  em ~12–13 s ≈ US$ 0,01; pedido num fôlego ~12 s; “Oi” sem resposta ~7 s. O servidor conta cada sessão pelos
+- **Custo** (testado no GPT-Live de verdade, `novelo-server/test/live-e2e.mjs`): chamado → pedido → resultado → fim
+  em ~12–13 s ≈ US$ 0,01 (sem o “Oi”, um pouco menos); pedido num fôlego ~12 s; chamado sem pedido ~7 s. O servidor conta cada sessão pelos
   segundos do GPT-Live × o preço por minuto da rota (painel › Inteligência › Ao vivo, US$ 0,05) e o painel mostra
   conversas, minutos e custo junto com o resto.
-- **Ajustes › Comando de voz** (`ui/settings/VoiceSection.kt`): “Ouvir “Novelo”” e “Conversar agora” (uma conversa
-  sem a palavra, pra testar). Só aparece com o servidor do Novelo atendendo.
+- **Ajustes › Comando de voz** (`ui/settings/VoiceSection.kt`): “Ouvir “Novelo””. Só aparece com o servidor do Novelo
+  atendendo. (“Conversar agora”, uma conversa sem a palavra, saiu na 1.85.3: só a palavra abre a conversa.)
 - Testes: `WakeOnnxTest` (o modelo do app pelo código do app dá as notas do cliente Python do livekit-wakeword, numa voz
-  de fora dizendo “Novelo”; silêncio fica quieto), `LiveCallTest` (o “Oi” só depois da pausa, o pedido pro Mind, o resultado, desligar no silêncio, eco,
+  de fora dizendo “Novelo”; silêncio fica quieto), `LiveCallTest` (escuta sem dizer nada, o pedido pro Mind, o resultado, desligar no silêncio, eco,
   o Mind que demora, recusa do servidor, dois pedidos numa conversa).
 
 ## Amigos e o que se compartilha (1.84.0, 2026-11-23)

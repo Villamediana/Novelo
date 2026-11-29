@@ -52,4 +52,14 @@ class VoiceDataTest {
         assertTrue(long.length <= VoiceData.MAX)
         assertEquals(true, VoiceData.failed("anota isso", "sem rede").contains("O app não conseguiu fazer agora: sem rede"))
     }
+
+    @Test fun everythingTheAppSendsSaysToAnswerInHerOwnLanguageWhateverItIs() {
+        val all = listOf(
+            VoiceData.of("what do I have today?", "Aqui estão suas tarefas.", emptyList(), listOf("#1 tarefa[todo] 2026-11-29 \"Pagar a luz\""), emptyList()),
+            VoiceData.failed("x", "y"),
+            VoiceData.note("Não consegui ouvir o pedido."),
+        )
+        for (d in all) assertTrue(d, d.contains("NO MESMO IDIOMA EM QUE ELA FALOU, qualquer que seja"))
+        assertTrue(VoiceData.note("Não consegui ouvir o pedido.").endsWith("Não consegui ouvir o pedido."))
+    }
 }

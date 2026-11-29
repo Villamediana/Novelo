@@ -81,7 +81,6 @@ class WakeService : Service() {
     private var lastWake = 0L
     private var above = 0
     private var fired = false
-    @Volatile private var talkOnce = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -107,9 +106,7 @@ class WakeService : Service() {
             if (WakePrefs.on(this)) askToComeBack(this)
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_TALK) talkOnce = true
         if (!running) start()
-        if (intent?.action == ACTION_TALK) begin(emptyList())
         return if (WakePrefs.on(this)) START_STICKY else START_NOT_STICKY
     }
 
@@ -206,7 +203,7 @@ class WakeService : Service() {
         if (fire) begin(ring.toList().takeLast(PREROLL))
     }
 
-    /** "Novelo" heard (or "Conversar agora"): a buzz, its "Oi", and the conversation opens. */
+    /** "Novelo" heard: a buzz, and the conversation opens (it listens; no "Oi"). */
     private fun begin(preroll: List<ShortArray>) {
         if (call != null) return
         val graph = NoveloApplication.graph
@@ -214,10 +211,7 @@ class WakeService : Service() {
         holdWake()
         takeFocus()
         val p = CallPlayer(this).also { player = it }
-        val words = LiveWords(
-            t(R.string.live_instructions), t(R.string.live_greet), t(R.string.live_not_heard), t(R.string.live_still_going),
-            greetAudio = greeting(com.villamediana.novelo.settings.Lang.current.key),
-        )
+        val words = LiveWords(t(R.string.live_instructions), VoiceData.note(t(R.string.live_not_heard)), VoiceData.note(t(R.string.live_still_going)))
         val c = LiveCall(
             scope = graph.scope,
             dialer = LiveSocket(graph.http, graph.server, graph.scope),
@@ -247,20 +241,8 @@ class WakeService : Service() {
                 else -> t(R.string.wake_failed)
             })
         }
-        if (talkOnce && !WakePrefs.on(this)) {
-            talkOnce = false
-            stop()
-            return
-        }
-        talkOnce = false
         foreground()
     }
-
-    /** Its "Oi" in the app's language (GPT-Live's own voice, recorded once: assets/wake/oi-<lang>.pcm, 16 kHz). */
-    private fun greeting(lang: String): ShortArray? = runCatching {
-        val b = assets.open("wake/oi-$lang.pcm").use { it.readBytes() }
-        ShortArray(b.size / 2).also { java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
-    }.getOrNull()
 
     /**
      * What the Mind did, as data for GPT-Live to tell in its own words ([VoiceData]): its answer, what it changed,
@@ -287,7 +269,7 @@ class WakeService : Service() {
             VoiceData.of(s.said.ifBlank { said }, Speak.of(s.reply), done, items, meds)
         }
         is MindState.Problem -> VoiceData.failed(said, s.message)
-        else -> t(R.string.live_still_going)
+        else -> VoiceData.note(t(R.string.live_still_going))
     }
 
     private fun inCall(): Boolean = runCatching {
@@ -369,7 +351,6 @@ class WakeService : Service() {
         const val REFRACTORY_MS = 2_000L
         private const val ACTION_PAUSE = "com.villamediana.novelo.wake.PAUSE"
         private const val ACTION_HANG_UP = "com.villamediana.novelo.wake.HANG_UP"
-        private const val ACTION_TALK = "com.villamediana.novelo.wake.TALK"
 
         @Volatile var instance: WakeService? = null
 
@@ -389,12 +370,6 @@ class WakeService : Service() {
             } else if (instance != null && instance?.call == null) {
                 instance?.stop()
             }
-        }
-
-        /** "Conversar agora" (Ajustes): a conversation without the word, whether the command is on or not. */
-        fun talkNow(context: Context) {
-            if (!allowed(context)) return
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, WakeService::class.java).setAction(ACTION_TALK)) }
         }
 
         /** After a restart (or Android stopping it): a quiet notification; one tap opens the app and it listens again. */
