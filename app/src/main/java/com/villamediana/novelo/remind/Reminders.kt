@@ -267,6 +267,12 @@ class RearmReceiver : BroadcastReceiver() {
             intent.action != "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" &&
             intent.action != Intent.ACTION_TIMEZONE_CHANGED && intent.action != Intent.ACTION_TIME_CHANGED
         ) return
+        // The "Novelo" command can't start its microphone from here (Android): one tap on a notification brings it back.
+        if ((intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) &&
+            com.villamediana.novelo.wake.WakePrefs.on(context) && com.villamediana.novelo.wake.WakeService.instance == null
+        ) {
+            com.villamediana.novelo.wake.WakeService.askToComeBack(context)
+        }
         val result = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {

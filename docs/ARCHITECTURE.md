@@ -49,6 +49,62 @@ Se a API recusa o pedido (400/415/422), `Thinking` tenta de novo sem a imagem e 
 `response_format`. Lembrete que venceu com o celular desligado toca quando ele liga; tarefa feita
 perde o lembrete.
 
+## Comando de voz: “Novelo” com o celular bloqueado (1.85.0, 2026-11-29)
+
+Pedido do Miguel: com o celular bloqueado ou o app fechado, dizer “Novelo” e pedir — “Novelo, lembra de comprar o
+bico da mamadeira” — com fones e o celular longe; ele entende quando ela terminou (sem cortar), faz pelo caminho
+normal, responde por voz no idioma dela e desliga sozinho. Quem conversa é o **GPT-Live** (`gpt-live-1` na Foundry),
+pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), então tudo é feito pra ela durar pouco.
+
+- **A palavra, no celular** (`wake/WakeModel.kt`): nada sai do celular antes do “Novelo”. É o jeito do openWakeWord
+  (embedding de fala do Google, Apache 2.0) com um classificador nosso, **tudo em Kotlin**, sem biblioteca nativa:
+  a cada 80 ms (1280 amostras a 16 kHz) 8 quadros mel (Hann 400 no meio de 512, FFT, 32 faixas, dB cortado no
+  mais alto do bloco − 80), o embedding dos últimos 76 quadros e a nota (0..1) dos últimos 16 embeddings. O
+  embedding é uma pilha de convoluções calculada camada por camada com o número absoluto de cada quadro: cada
+  80 ms novos calculam só as colunas novas (~12 milhões de operações em vez de ~84). Sala em silêncio (nada acima
+  de ~−62 dBFS em 1,3 s) não calcula nada; quando o som volta, o que foi pulado sai dos quadros mel guardados — a
+  nota é exatamente a mesma. Pesos em `assets/wake.bin` (`WakeWeights`), feitos por `tools/wake` (ver lá).
+- **O segundo ouvido** (`wake/WakeCheck.kt`): o detector é rápido e quase não perde, mas sozinho abriria conversa
+  pra TV. Nota ≥ 0,7 em 2 blocos seguidos → ~1,4 s em volta da palavra vão pro `hear` do servidor (o mesmo de toda
+  gravação, ~US$ 0,0001) com a dica `prompt: "Novelo."`, e só “Novelo” na transcrição (`WakeCheck.said`: “No velo”,
+  “Nobelo”, “novelu”, “Novel”… nunca “novela”) abre a conversa. O servidor sem responder (limite, ocupado): a
+  conversa abre quieta e é a transcrição do próprio GPT-Live que decide (`LiveCall.start(sure = false)`: nada é
+  ouvido nem dito; sem a palavra em ~2,6 s, fecha sem som, ~3 s cobrados). Números em `tools/wake/RESULT.md`.
+- **O treino** (`tools/wake`, LEIA-ME lá): “Novelo” sintetizado por 19 vozes Piper (pt-BR, pt-PT, es, it e as
+  multi-falante em inglês — 904 da LibriTTS-R, 109 da VCTK — com os fonemas do português), parecidas como
+  negativas (novela, modelo, cabelo, nove, Marcelo, “ao vê-lo”…), cômodos (MIT RIR), ruído e fala de fundo (MLS
+  português), níveis; negativas reais: fala em português (MLS), ACAV100M (fala, música, ruído). Vozes inteiras
+  ficam de fora pro teste. Os números da versão no ar: `tools/wake/out/RESULT.md`.
+- **O serviço** (`wake/WakeService.kt`, primeiro plano, tipo microfone): fica com o microfone (VOICE_RECOGNITION,
+  16 kHz) e a notificação quieta “Diga “Novelo”” (com Desligar). Para quando o botão do app grava (`MicService.recording`)
+  e numa ligação. O Android só deixa um serviço de microfone começar com o app na tela: ele começa pelo app
+  (`NoveloActivity.onStart` → `WakeService.sync`) e por Ajustes; depois de reiniciar o celular (ou do Android
+  pará-lo), uma notificação pede um toque pra voltar. Pede uma vez pra sair da economia de bateria (senão o Android
+  corta a rede com o celular dormindo).
+- **A conversa** (`wake/LiveCall.kt`, regras em ordem num canal só; `wake/LiveSocket.kt` pelo OkHttp): ouviu → uma
+  vibração curta → WebSocket assinado em `/v1/live` (protocolo no `docs/PROTOCOLO.md` › 8 do novelo-server) →
+  `start` com as instruções do app (`R.string.live_instructions`, no idioma do app) → `novelo.ready` (~0,9 s). Se ela
+  parou depois do “Novelo”, o “Oi” toca na hora do próprio celular (a voz do GPT-Live gravada uma vez,
+  `assets/wake/oi-<idioma>.pcm`: a sessão leva ~1 s pra abrir e mais ~1 s pra falar); se ela continuou falando
+  (pedido num fôlego só), nada de “Oi”: o que o microfone ouviu desde a palavra vai de uma vez quando abre. O GPT-Live decide quando ela
+  terminou e **delega** (`session.delegation.created`); o app junta o que ela disse desde a última delegação (a
+  transcrição do próprio GPT-Live, sem o “Novelo”) e manda pro `Mind.spoken` — uma captura `voice` com o texto,
+  pela fila normal, então a resposta e “O que você disse” aparecem no app como sempre — e devolve a resposta
+  (`Speak.of`, sem marcas de tela) como `session.commentary.append`, que ele diz. Sem fones, enquanto ele fala o
+  microfone vai como silêncio (a voz dele não volta pra ele). Desliga sozinho: 2,5 s de silêncio depois do
+  resultado, 4 s numa conversa sem pedido, 6 s depois de um “Oi” sem resposta; o Mind tem 40 s; o servidor corta
+  em 150 s. Duas vibrações curtas no fim; uma longa e uma notificação quando não deu (sem internet, limite do dia).
+  “Novelo” de novo durante a conversa é a mesma conversa.
+- **Custo** (testado no GPT-Live de verdade, `novelo-server/test/live-e2e.mjs`): “Oi” → pedido → resultado → fim
+  em ~12–13 s ≈ US$ 0,01; pedido num fôlego ~12 s; “Oi” sem resposta ~7 s. O servidor conta cada sessão pelos
+  segundos do GPT-Live × o preço por minuto da rota (painel › Inteligência › Ao vivo, US$ 0,05) e o painel mostra
+  conversas, minutos e custo junto com o resto.
+- **Ajustes › Comando de voz** (`ui/settings/VoiceSection.kt`): “Ouvir “Novelo”” e “Conversar agora” (uma conversa
+  sem a palavra, pra testar). Só aparece com o servidor do Novelo atendendo.
+- Testes: `WakeModelTest` (mel, embedding e nota iguais aos do Python, quadro a quadro, também com o modelo do app
+  numa voz de fora; silêncio e ruído constante não calculam e não mudam a nota; velocidade), `WakeCheckTest`, `LiveCallTest` (o “Oi” só depois da pausa, o pedido pro Mind, o resultado, desligar no silêncio, eco,
+  o Mind que demora, recusa do servidor, dois pedidos numa conversa).
+
 ## Amigos e o que se compartilha (1.84.0, 2026-11-23)
 
 Pedido do Miguel: amigos como no FreeSong, mas por **link** (copiado, a outra pessoa abre e viram amigos; cada

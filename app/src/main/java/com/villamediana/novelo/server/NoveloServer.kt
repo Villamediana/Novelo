@@ -252,11 +252,48 @@ class NoveloServer(
         (out["device"]?.jsonPrimitive?.contentOrNull ?: throw IOException("no device")).also { device = it }
     }
 
+    /**
+     * The upgrade that opens "ao vivo" (/v1/live, a WebSocket): signed like any request without a body.
+     * A phone that never registered registers first.
+     */
+    suspend fun liveRequest(): Request = withContext(Dispatchers.IO) {
+        if (!available) throw ServerException(0, "not_configured", "no server")
+        val id = device ?: register(null)
+        val time = clock() + skew
+        val request = UUID.randomUUID().toString()
+        val text = "v1\nGET\n$LIVE\n$time\n$request\n${hex(MessageDigest.getInstance("SHA-256").digest(ByteArray(0)))}"
+        val ws = base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        Request.Builder().url(ws + LIVE)
+            .header("X-Novelo-Device", id)
+            .header("X-Novelo-Time", time.toString())
+            .header("X-Novelo-Request", request)
+            .header("X-Novelo-Signature", Base64.encodeToString(box.sign(text.toByteArray()), Base64.NO_WRAP))
+            .header("X-Novelo-App", version)
+            .build()
+    }
+
+    /**
+     * The server refused the upgrade ([status], its JSON [body]): what to do about it. True when trying once
+     * more may go (the phone registered again, or its clock was put right); the error code either way.
+     */
+    suspend fun liveRefused(status: Int, body: String): Pair<Boolean, String> {
+        val err = runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonObject }.getOrNull()
+        val code = err?.get("code")?.jsonPrimitive?.contentOrNull ?: "http_$status"
+        (err?.get("plan") as? JsonObject)?.let { p -> runCatching { keep(json.decodeFromJsonElement<Plan>(p)) } }
+        if (status != 401) return false to code
+        return when (code) {
+            "unknown_device", "bad_signature" -> runCatching { register(device) }.isSuccess to code
+            "stale_time" -> (err?.get("now")?.jsonPrimitive?.longOrNull?.let { skew = it - clock(); true } ?: false) to code
+            else -> false to code
+        }
+    }
+
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     private companion object {
         const val TAG = "novelo-server"
         const val SYNC_TAG = "novelo-sync"
+        const val LIVE = "/v1/live"
         const val JSON = "application/json"
         const val BYTES_TYPE = "application/octet-stream"
         const val BYTES = "application/octet-stream"

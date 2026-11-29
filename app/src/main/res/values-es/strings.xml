@@ -618,4 +618,29 @@
     <string name="share_invite_first">Invitar a alguien</string>
     <string name="shared">Compartido</string>
     <string name="shared_here">aquí</string>
+    <!-- Comando de voz (1.85) -->
+    <string name="channel_wake">Comando de voz</string>
+    <string name="voice_title">Comando de voz</string>
+    <string name="voice_wake">Escuchar “Novelo”</string>
+    <string name="voice_wake_on">Con el teléfono bloqueado o la app cerrada, di “Novelo” y pide.</string>
+    <string name="voice_wake_off">Desactivado</string>
+    <string name="voice_summary_on">Activado · di “Novelo”</string>
+    <string name="voice_summary_off">Desactivado</string>
+    <string name="voice_talk_now">Hablar ahora</string>
+    <string name="voice_talk_now_sub">Sin decir la palabra, para probar</string>
+    <string name="voice_about">La palabra se escucha solo en el teléfono; nada sale de él antes del “Novelo”. Después, la conversación va a Novelo, es corta y termina sola. Lo que pidas aparece en la app como siempre.</string>
+    <string name="wake_listening">Di “Novelo”</string>
+    <string name="wake_talking">Hablando con Novelo</string>
+    <string name="wake_hang_up">Colgar</string>
+    <string name="wake_turn_off">Desactivar</string>
+    <string name="wake_title">Comando de voz</string>
+    <string name="wake_come_back">Toca para que Novelo vuelva a escuchar “Novelo”</string>
+    <string name="wake_offline">Sin internet ahora. Intenta de nuevo en un momento.</string>
+    <string name="wake_failed">No se pudo hablar ahora. Intenta de nuevo en un momento.</string>
+    <string name="live_instructions">Eres la voz de Novelo, la app donde la persona guarda tareas, recordatorios, notas, diario y medicamentos. Te llamó diciendo “Novelo”, sin mirar la pantalla.\nHabla poco: frases cortísimas, siempre en el idioma en que hable.\nCualquier pedido — anotar, recordar, crear o cambiar una tarea, marcarla como hecha, preguntar por sus cosas, el día, la agenda — lo delegas a la app y esperas en silencio. Nunca inventes el resultado ni digas que lo hiciste antes de que llegue.\nCuando llegue el resultado, di lo esencial en una frase corta. No ofrezcas más ayuda ni preguntes si necesita algo más.\nSi solo agradece o se despide, responde con una o dos palabras.</string>
+    <string name="live_greet">Di ahora solo “Hola”, nada más.</string>
+    <string name="live_not_heard">No pude escuchar el pedido.</string>
+    <string name="live_still_going">Todavía lo estoy organizando; aparece en la app cuando esté listo.</string>
+    <string name="live_done">Listo.</string>
+    <string name="live_nothing">No encontré nada sobre eso.</string>
 </resources>

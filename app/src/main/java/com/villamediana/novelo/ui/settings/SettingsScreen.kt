@@ -73,7 +73,7 @@ import com.villamediana.novelo.ui.theme.NoveloColors
 import com.villamediana.novelo.ui.update.UpdateRow
 
 /** The parts of Ajustes, each opened in place. */
-private enum class Part { AI, WEB, FRIENDS, THEME, TABS, ALARM, BACKUP, PRIVACY, LANGUAGE, SENSE }
+private enum class Part { AI, VOICE, WEB, FRIENDS, THEME, TABS, ALARM, BACKUP, PRIVACY, LANGUAGE, SENSE }
 
 /**
  * Ajustes: one page. Each part is a line that says in a few words how things are (in the accent
@@ -99,6 +99,10 @@ fun SettingsScreen(nav: Nav, openAi: Boolean = false, openFriends: Boolean = fal
             // The Novelo's own intelligence needs nothing from her: who hears, sees and thinks shows
             // only to who isn't all on it (her API, the model on the phone) or can't be any more.
             if (intelligenceShown(s, novelo)) Fold(t(R.string.ai_title), ai.first, ai.second, open == Part.AI, { toggle(Part.AI) }) { IntelligenceSection() }
+            // "Novelo" with the phone locked (1.85): only where there is a server (the conversation goes through it).
+            if (graph.server.available && novelo) {
+                Fold(t(R.string.voice_title), voiceSummary(), false, open == Part.VOICE, { toggle(Part.VOICE) }) { VoiceSection() }
+            }
             // The Novelo on the computer (writing there, everything in step): only where there is a server.
             if (graph.server.available) {
                 val computers by graph.web.computers.collectAsStateWithLifecycle()

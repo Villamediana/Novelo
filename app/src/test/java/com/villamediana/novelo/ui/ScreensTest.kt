@@ -1908,6 +1908,27 @@ class ScreensTest {
     }
 
     @Test
+    fun theVoiceCommandIsTurnedOnInItsSection() {
+        val app = graph.appContext as android.app.Application
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS)
+        com.villamediana.novelo.wake.WakePrefs.set(app, false)
+        compose.setContent { NoveloTheme(ThemeMode.LIGHT) { androidx.compose.foundation.layout.Column { com.villamediana.novelo.ui.settings.VoiceSection() } } }
+        try {
+            compose.onNodeWithText("Ouvir “Novelo”").assertExists()
+            compose.onNodeWithText("Desligado").assertExists()
+            compose.onNodeWithText("Conversar agora").assertExists()
+            compose.onNodeWithTag("voice-wake").performClick()
+            compose.waitUntil(5_000) { com.villamediana.novelo.wake.WakePrefs.on(app) }
+            compose.onNodeWithText("Com o celular bloqueado", substring = true).assertExists()
+            shot("120-settings-voice")
+            compose.onNodeWithTag("voice-wake").performClick()
+            compose.waitUntil(5_000) { !com.villamediana.novelo.wake.WakePrefs.on(app) }
+        } finally {
+            com.villamediana.novelo.wake.WakePrefs.set(app, false)
+        }
+    }
+
+    @Test
     fun theAlarmInSettingsAndANewReminderThatFollowsIt() {
         val id = runBlocking {
             graph.settings.setAlarmByDefault(true)

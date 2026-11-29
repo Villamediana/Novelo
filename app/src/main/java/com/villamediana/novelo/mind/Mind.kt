@@ -505,6 +505,53 @@ class Mind(
     }
 
     /**
+     * Something said to the "Novelo" voice command (1.85): GPT-Live heard it and hands it over already in words.
+     * It goes through the line like a recording already heard (source "voice", so the answer and "O que você
+     * disse" show as usual when she opens the app), and this waits for how it ended — the answer, or what
+     * couldn't go — for the call to say it. Null when it took longer than [waitMs] (it keeps going in the line).
+     */
+    suspend fun spoken(text: String, waitMs: Long = SPOKEN_WAIT_MS): MindState? {
+        val said = text.trim()
+        if (said.isEmpty()) return null
+        begin()
+        val id = try {
+            db.captures().insert(Capture(createdAt = clock(), source = "voice", transcript = said, state = Capture.RECORDED))
+        } catch (e: Throwable) {
+            end()
+            throw e
+        }
+        try {
+            enqueue(id)
+        } finally {
+            end()
+        }
+        return withTimeoutOrNull(waitMs) {
+            // What the line says of it as it ends; a look at the capture too, in case that word went by unseen.
+            var outcome: MindState? = null
+            val watch = scope.launch {
+                told.collect { s ->
+                    if ((s is MindState.Answer && s.captureId == id) || (s is MindState.Problem && s.captureId == id)) outcome = s
+                }
+            }
+            try {
+                while (outcome == null) {
+                    delay(SPOKEN_POLL_MS)
+                    if (outcome != null) break
+                    val c = db.captures().get(id)
+                    when {
+                        c == null -> return@withTimeoutOrNull null
+                        c.state == Capture.DONE && !busy(id) -> outcome = MindState.Answer(id, said, c.reply.orEmpty(), runCatching { ids.decodeFromString(ListSerializer(Outcome.serializer()), c.outcomes) }.getOrDefault(emptyList()), emptyList(), photo = false)
+                        (c.state == Capture.FAILED || c.state == Capture.STOPPED || c.error != null) && !busy(id) -> outcome = MindState.Problem(id, null, c.error.orEmpty(), said)
+                    }
+                }
+                outcome
+            } finally {
+                watch.cancel()
+            }
+        }
+    }
+
+    /**
      * "Mudar o tipo": the model put [entryId] in the wrong place; she chose [kind] ("task", "note", "diary", "med").
      * It goes through the line like something written: the model organizes that item again, there, and the new
      * one takes its place (its photos, files and what she said go with it). Until then the old one stays.
@@ -1410,6 +1457,10 @@ class Mind(
 
         /** Runs that never ended (the app fell in the middle) before it waits for a hand. */
         const val MAX_TRIES = 3
+
+        /** How long the voice command waits for the Mind's answer (then it says it is still going). */
+        const val SPOKEN_WAIT_MS = 40_000L
+        const val SPOKEN_POLL_MS = 400L
 
         /** The same words written again within this long: a second tap on send, not a second thing. */
         const val SAME_WRITE_MS = 10_000L

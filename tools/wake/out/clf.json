@@ -1,0 +1,79 @@
+{
+ "hours_speech_test": 2.33,
+ "hours_acav_val": 10.7,
+ "kept_threshold": 0.995,
+ "by_threshold": [
+  {
+   "thr": 0.5,
+   "recall_heldout": 0.8428,
+   "recall_pos_test_31": 0.838,
+   "recall_pos_test_rt": 0.8673,
+   "adv_test_fp": 0.048,
+   "fa_per_h_speech": 49.716,
+   "fa_per_h_acav": 111.909
+  },
+  {
+   "thr": 0.7,
+   "recall_heldout": 0.8155,
+   "recall_pos_test_31": 0.8087,
+   "recall_pos_test_rt": 0.8503,
+   "adv_test_fp": 0.0343,
+   "fa_per_h_speech": 35.144,
+   "fa_per_h_acav": 78.439
+  },
+  {
+   "thr": 0.8,
+   "recall_heldout": 0.7982,
+   "recall_pos_test_31": 0.792,
+   "recall_pos_test_rt": 0.8299,
+   "adv_test_fp": 0.03,
+   "fa_per_h_speech": 27.001,
+   "fa_per_h_acav": 60.489
+  },
+  {
+   "thr": 0.9,
+   "recall_heldout": 0.7709,
+   "recall_pos_test_31": 0.764,
+   "recall_pos_test_rt": 0.8061,
+   "adv_test_fp": 0.0249,
+   "fa_per_h_speech": 17.572,
+   "fa_per_h_acav": 40.108
+  },
+  {
+   "thr": 0.95,
+   "recall_heldout": 0.7375,
+   "recall_pos_test_31": 0.73,
+   "recall_pos_test_rt": 0.7755,
+   "adv_test_fp": 0.018,
+   "fa_per_h_speech": 9.429,
+   "fa_per_h_acav": 26.271
+  },
+  {
+   "thr": 0.98,
+   "recall_heldout": 0.6968,
+   "recall_pos_test_31": 0.6893,
+   "recall_pos_test_rt": 0.7347,
+   "adv_test_fp": 0.0129,
+   "fa_per_h_speech": 4.714,
+   "fa_per_h_acav": 13.089
+  },
+  {
+   "thr": 0.99,
+   "recall_heldout": 0.6622,
+   "recall_pos_test_31": 0.656,
+   "recall_pos_test_rt": 0.6939,
+   "adv_test_fp": 0.006,
+   "fa_per_h_speech": 3.429,
+   "fa_per_h_acav": 7.479
+  },
+  {
+   "thr": 0.995,
+   "recall_heldout": 0.6126,
+   "recall_pos_test_31": 0.6013,
+   "recall_pos_test_rt": 0.6701,
+   "adv_test_fp": 0.0043,
+   "fa_per_h_speech": 1.714,
+   "fa_per_h_acav": 3.927
+  }
+ ]
+}
