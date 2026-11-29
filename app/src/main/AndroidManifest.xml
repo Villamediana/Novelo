@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- O botão: gravar a fala -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- O comando de voz em voz alta: a conversa em modo de chamada (sem eco) e a voz dele no alto-falante -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- A câmera do app: foto de um papel, um quadro, uma nota -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

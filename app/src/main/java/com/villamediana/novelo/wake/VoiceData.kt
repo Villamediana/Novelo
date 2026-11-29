@@ -6,8 +6,8 @@ import com.villamediana.novelo.data.Outcome
  * What the Mind did, given to GPT-Live as data to tell in its own words (1.85.2), never a sentence to read out.
  * The screen's answer is a short line with cards under it ("Aqui estão suas tarefas de hoje" + the tasks): the
  * voice got the line alone and said nothing of the cards. Now it gets what the cards hold — the items that answer,
- * with their days, times and steps — and what was done, and says it in the language she is speaking (the data may
- * be in another: it translates).
+ * with their days, times and steps — and what was done. Since 1.85.5 it is said in the app's language ([lang], the
+ * same as the session's instructions, [VoicePrompt]): the data may be in another, it translates.
  */
 object VoiceData {
     /** GPT-Live takes up to ~500 tokens per append. */
@@ -20,14 +20,14 @@ object VoiceData {
     data class Done(val action: String, val line: String?)
 
     fun of(
+        lang: String,
         said: String,
         reply: String,
         done: List<Done>,
         items: List<String>,
         meds: List<String>,
     ): String = buildString {
-        append("DADOS DO APP — não leia isto como está: responda ao pedido com suas palavras, NO MESMO IDIOMA EM QUE ELA FALOU, qualquer que seja (traduza estes dados), ")
-        append("dizendo as informações de verdade (quais, quantos, quando).\n")
+        append(head(lang))
         if (said.isNotBlank()) append("Pedido entendido: ").append(said.trim().take(300)).append('\n')
         if (reply.isNotBlank()) append("Resposta do app: ").append(reply.trim().take(600)).append('\n')
         if (done.isNotEmpty()) {
@@ -47,16 +47,17 @@ object VoiceData {
     }.take(MAX)
 
     /** When the Mind couldn't do it. */
-    fun failed(said: String, why: String): String = buildString {
-        append(HEAD)
+    fun failed(lang: String, said: String, why: String): String = buildString {
+        append(head(lang))
         if (said.isNotBlank()) append("Pedido entendido: ").append(said.trim().take(300)).append('\n')
         append("O app não conseguiu fazer agora").append(if (why.isNotBlank()) ": " + why.trim().take(300) else ".").append('\n')
     }.take(MAX)
 
-    private const val HEAD = "DADOS DO APP — conte com suas palavras, NO MESMO IDIOMA EM QUE ELA FALOU, qualquer que seja (traduza).\n"
+    /** One short line on top: data, to be told briefly in the app's language ([VoicePrompt.name]). */
+    private fun head(lang: String) = "DADOS DO APP — conte em $lang, com suas palavras, bem curto.\n"
 
-    /** A line of the app's own ("couldn't hear it", "still organizing"), said in her language too. */
-    fun note(text: String): String = HEAD + text.trim()
+    /** A line of the app's own ("couldn't hear it", "still organizing"). */
+    fun note(lang: String, text: String): String = head(lang) + text.trim()
 
     private fun verb(action: String): String = when (action) {
         Outcome.CREATED -> "criado"

@@ -18,6 +18,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -75,6 +76,10 @@ class WakeService : Service() {
     private var listener: WakeOnnx? = null
     @Volatile private var call: LiveCall? = null
     private var player: CallPlayer? = null
+    /** Where the microphone listens from: the word's plain microphone, or, during a call out loud, the call's (echo cancelled). */
+    @Volatile private var micSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
+    /** The call is in communication mode (out loud, the echo canceller on): undone when it ends. */
+    private var callMode = false
     private var focus: AudioFocusRequest? = null
     private var wake: PowerManager.WakeLock? = null
     private val ring = ArrayDeque<ShortArray>()
@@ -147,17 +152,28 @@ class WakeService : Service() {
                 continue
             }
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val source = micSource
             val record = runCatching {
-                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2 * 2))
+                AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2 * 2))
             }.getOrNull()
             if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
                 record?.release()
-                Thread.sleep(2_000)
+                // The call's microphone didn't open: the plain one (the call then sends silence while it talks).
+                if (source != MediaRecorder.AudioSource.VOICE_RECOGNITION) {
+                    micSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
+                    player?.echoCancelled = false
+                } else Thread.sleep(2_000)
                 continue
             }
+            // The call's microphone takes its voice out (most phones do it by themselves in this mode; the effect, where
+            // there is one, makes sure).
+            val aec = if (source == MediaRecorder.AudioSource.VOICE_COMMUNICATION && AcousticEchoCanceler.isAvailable()) {
+                runCatching { AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
+            } else null
             try {
                 record.startRecording()
-                while (running && !(MicService.recording && call == null) && !inCall()) {
+                // A call beginning or ending changes the microphone: this one closes and the other opens (~0.1 s).
+                while (running && micSource == source && !(MicService.recording && call == null) && !inCall()) {
                     var got = 0
                     while (got < CHUNK && running) {
                         val n = record.read(chunk, got, CHUNK - got)
@@ -171,6 +187,7 @@ class WakeService : Service() {
             } catch (_: Throwable) {
             } finally {
                 runCatching { record.stop() }
+                runCatching { aec?.release() }
                 record.release()
             }
         }
@@ -209,11 +226,15 @@ class WakeService : Service() {
         val graph = NoveloApplication.graph
         if (!graph.server.available) return
         holdWake()
-        takeFocus()
-        val p = CallPlayer(this).also { player = it }
+        // Out loud (no earphones) it is a phone call on the speaker for Android: its echo canceller lets her talk over it.
+        val out = !CallPlayer.headsetOn(this) && startCallMode()
+        val p = CallPlayer(this, communication = out).also { player = it }
+        takeFocus(p.attrs)
+        val lang = com.villamediana.novelo.settings.Lang.current
+        val langName = VoicePrompt.name(lang)
         val words = LiveWords(
-            t(R.string.live_instructions), t(R.string.live_greet), VoiceData.note(t(R.string.live_not_heard)), VoiceData.note(t(R.string.live_still_going)),
-            greetAudio = greeting(com.villamediana.novelo.settings.Lang.current.key),
+            VoicePrompt.instructions(lang), t(R.string.live_greet), VoiceData.note(langName, t(R.string.live_not_heard)), VoiceData.note(langName, t(R.string.live_still_going)),
+            greetAudio = greeting(lang.key),
         )
         val c = LiveCall(
             scope = graph.scope,
@@ -230,6 +251,8 @@ class WakeService : Service() {
     }
 
     private fun ended(end: LiveCall.End) {
+        // The phone's audio back as it was before the call is let go (else the word's microphone would take it for a phone call).
+        endCallMode()
         call = null
         player = null
         dropFocus()
@@ -275,10 +298,55 @@ class WakeService : Service() {
                 val taken = db.meds().allTaken()
                 medIds.mapNotNull { db.meds().get(it) }.map { Brain.medLine(it, taken, zone, now) }
             }
-            VoiceData.of(s.said.ifBlank { said }, Speak.of(s.reply), done, items, meds)
+            VoiceData.of(langName(), s.said.ifBlank { said }, Speak.of(s.reply), done, items, meds)
         }
-        is MindState.Problem -> VoiceData.failed(said, s.message)
-        else -> VoiceData.note(t(R.string.live_still_going))
+        is MindState.Problem -> VoiceData.failed(langName(), said, s.message)
+        else -> VoiceData.note(langName(), t(R.string.live_still_going))
+    }
+
+    private fun langName(): String = VoicePrompt.name(com.villamediana.novelo.settings.Lang.current)
+
+    /**
+     * The call out loud in communication mode, like a call on the speaker: the microphone switches to the call's
+     * (VOICE_COMMUNICATION, the phone's echo canceller on) and its voice goes to the speaker (the phone is away).
+     * False when Android didn't take it: the call goes as up to 1.85.4 (silence while it talks).
+     */
+    private fun startCallMode(): Boolean {
+        val am = getSystemService(AudioManager::class.java) ?: return false
+        runCatching { am.mode = AudioManager.MODE_IN_COMMUNICATION }
+        if (runCatching { am.mode }.getOrNull() != AudioManager.MODE_IN_COMMUNICATION) {
+            runCatching { am.mode = AudioManager.MODE_NORMAL }
+            return false
+        }
+        // On the speaker for sure: in this mode the sound would go to the ear's speaker, unheard with the phone away.
+        val speaker = if (Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { am.setCommunicationDevice(it) } == true
+            }.getOrDefault(false)
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { am.isSpeakerphoneOn = true; am.isSpeakerphoneOn }.getOrDefault(false)
+        }
+        if (!speaker) {
+            runCatching { am.mode = AudioManager.MODE_NORMAL }
+            return false
+        }
+        callMode = true
+        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        return true
+    }
+
+    private fun endCallMode() {
+        micSource = MediaRecorder.AudioSource.VOICE_RECOGNITION
+        if (!callMode) return
+        callMode = false
+        val am = getSystemService(AudioManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 31) runCatching { am.clearCommunicationDevice() }
+        else {
+            @Suppress("DEPRECATION")
+            runCatching { am.isSpeakerphoneOn = false }
+        }
+        runCatching { am.mode = AudioManager.MODE_NORMAL }
     }
 
     private fun inCall(): Boolean = runCatching {
@@ -286,10 +354,10 @@ class WakeService : Service() {
         m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION || m == AudioManager.MODE_RINGTONE
     }.getOrDefault(false) && call == null
 
-    private fun takeFocus() {
+    private fun takeFocus(attrs: AudioAttributes) {
         val am = getSystemService(AudioManager::class.java) ?: return
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(CallPlayer.ATTRS)
+            .setAudioAttributes(attrs)
             .setOnAudioFocusChangeListener { }
             .build()
         runCatching { am.requestAudioFocus(req) }
@@ -332,6 +400,7 @@ class WakeService : Service() {
     override fun onDestroy() {
         running = false
         call?.hangUp()
+        endCallMode()
         dropFocus()
         releaseWake()
         thread?.join(500)
@@ -411,17 +480,28 @@ class WakeService : Service() {
     }
 }
 
-/** Its voice out of the phone (or the earphones): 16 kHz mono, written by a thread of its own. */
-class CallPlayer(private val context: Context) : CallSound {
+/**
+ * Its voice out of the phone (or the earphones): 16 kHz mono, written by a thread of its own. [communication]: out
+ * loud in the call's mode — played as a call's voice, which is what the phone's echo canceller takes out of the microphone.
+ */
+class CallPlayer(private val context: Context, communication: Boolean = false) : CallSound {
     private val queue = LinkedBlockingQueue<ShortArray>()
     private val written = AtomicLong(0)
     @Volatile private var open = true
+    val attrs: AudioAttributes = if (communication) CALL_ATTRS else ATTRS
+    @Volatile override var echoCancelled: Boolean = communication
     private val track: AudioTrack = AudioTrack.Builder()
-        .setAudioAttributes(ATTRS)
+        .setAudioAttributes(attrs)
         .setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
         .setTransferMode(AudioTrack.MODE_STREAM)
         .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(16000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), 16000))
         .build()
+
+    init {
+        // It sounds once 0.2 s is in, not the whole 0.5 s buffer: it answers sooner, and when she talks over it and
+        // GPT-Live stops, little of what it was saying is still left to play (the buffer still takes the network's bumps).
+        if (Build.VERSION.SDK_INT >= 31) runCatching { track.setStartThresholdInFrames(START_FRAMES) }
+    }
     private val writer = Thread({
         track.play()
         while (open) {
@@ -443,7 +523,23 @@ class CallPlayer(private val context: Context) : CallSound {
     }
 
     override val headset: Boolean
-        get() = runCatching {
+        get() = headsetOn(context)
+
+    companion object {
+        val ATTRS: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        /** 0.2 s at 16 kHz. */
+        const val START_FRAMES = 3_200
+        /** Out loud in the call's mode: a call's voice (the echo canceller's reference). */
+        val CALL_ATTRS: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        /** Earphones (wired, Bluetooth, USB) on: its voice doesn't come back into the microphone. */
+        fun headsetOn(context: Context): Boolean = runCatching {
             context.getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
                 it.type in setOf(
                     AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
@@ -451,12 +547,6 @@ class CallPlayer(private val context: Context) : CallSound {
                 )
             }
         }.getOrDefault(false)
-
-    companion object {
-        val ATTRS: AudioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
     }
 }
 

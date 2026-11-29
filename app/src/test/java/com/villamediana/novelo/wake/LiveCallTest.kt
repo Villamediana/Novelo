@@ -33,7 +33,7 @@ class LiveCallTest {
         fun of(type: String) = texts.filter { it["type"]?.jsonPrimitive?.content == type }
     }
 
-    private class FakeSound(override val headset: Boolean = false) : CallSound {
+    private class FakeSound(override val headset: Boolean = false, override val echoCancelled: Boolean = false) : CallSound {
         val played = ArrayList<ShortArray>()
         var stopped = false
         override fun play(pcm: ShortArray) { played += pcm }
@@ -41,10 +41,10 @@ class LiveCallTest {
         override fun stop() { stopped = true }
     }
 
-    private class Call(scope: TestScope, val headset: Boolean = false, oi: ShortArray? = null, val mind: suspend (String) -> String = { "Anotei: $it." }) {
+    private class Call(scope: TestScope, val headset: Boolean = false, oi: ShortArray? = null, echoCancelled: Boolean = false, val mind: suspend (String) -> String = { "Anotei: $it." }) {
         val link = FakeLink()
         lateinit var events: LiveEvents
-        val sound = FakeSound(headset)
+        val sound = FakeSound(headset, echoCancelled)
         var end: LiveCall.End? = null
         var confirmed = 0
         val asked = ArrayList<String>()
@@ -177,20 +177,38 @@ class LiveCallTest {
         assertEquals(0, c.asked.size)
     }
 
-    @Test fun out_loud_its_own_voice_never_goes_back_in_but_with_earphones_hers_does() = runTest {
-        for (headset in listOf(false, true)) {
-            val c = Call(this, headset = headset)
+    @Test fun sheCanTalkOverItOutLoudWithTheEchoCancellerAndWithEarphones() = runTest {
+        // GPT-Live is full duplex: it stops by itself when she interrupts, as long as it hears her. While it talks,
+        // her voice goes in — out loud with the phone's echo canceller (the call's mode), and with earphones; only a
+        // phone without the canceller sends silence then (its own voice would come back to it).
+        for ((headset, cancelled) in listOf(false to true, true to false, false to false)) {
+            val c = Call(this, headset = headset, echoCancelled = cancelled)
             c.call.start(emptyList())
             runCurrent()
             ready(c)
             val before = c.link.audio.size
-            // It speaks while she makes a sound.
+            // It speaks while she talks.
             c.events.binary(loud()); runCurrent()
             c.call.mic(voice); runCurrent()
             val sent = c.link.audio.drop(before).last()
-            assertEquals(headset, sent.any { it != 0.toByte() })
+            assertEquals("headset=$headset cancelled=$cancelled", headset || cancelled, sent.any { it != 0.toByte() })
             c.call.hangUp(); runCurrent()
         }
+    }
+
+    @Test fun withTheEchoCancellerItsOiFromThePhoneStillGoesAsSilenceWhileItOpens() = runTest {
+        // The canceller may not be on yet in the first moment (the microphone switches when the call begins).
+        val c = Call(this, oi = ShortArray(5_440) { i -> if (i % 2 == 0) 4000 else -4000 }, echoCancelled = true)
+        c.call.start(List(12) { voice })
+        runCurrent()
+        c.events.opened(); runCurrent()
+        feed(c, quiet, 3)
+        assertEquals(1, c.sound.played.size)
+        feed(c, voice, 3)
+        c.events.text("""{"type":"novelo.ready"}"""); runCurrent()
+        val sentWhileOi = c.link.audio.drop(12 + 3)
+        assertTrue(sentWhileOi.isNotEmpty() && sentWhileOi.all { b -> b.all { it == 0.toByte() } })
+        c.call.hangUp(); runCurrent()
     }
 
     @Test fun theServerSaysNoAndItEndsWithItsReason() = runTest {

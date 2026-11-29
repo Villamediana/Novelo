@@ -10,6 +10,7 @@ import org.junit.Test
 class VoiceDataTest {
     @Test fun theItemsThatAnswerGoWithTheAnswerWithoutNumbersOrCodes() {
         val d = VoiceData.of(
+            lang = "português do Brasil",
             said = "o que eu tenho pra hoje?",
             reply = "Aqui estão suas tarefas de hoje.",
             done = emptyList(),
@@ -32,6 +33,7 @@ class VoiceDataTest {
 
     @Test fun whatWasDoneIsSaidAndManyItemsAreCounted() {
         val d = VoiceData.of(
+            lang = "português do Brasil",
             said = "lembra de comprar leite amanhã",
             reply = "",
             done = listOf(VoiceData.Done(Outcome.CREATED, "#7 tarefa[todo] 2026-11-29 \"Comprar leite\" · prazo 2026-11-30"), VoiceData.Done(Outcome.DELETED, null)),
@@ -46,20 +48,24 @@ class VoiceDataTest {
     }
 
     @Test fun nothingFoundSaysSoAndItNeverGoesPastWhatGptLiveTakes() {
-        val none = VoiceData.of("onde guardei o passaporte?", "", emptyList(), emptyList(), emptyList())
+        val none = VoiceData.of("português do Brasil", "onde guardei o passaporte?", "", emptyList(), emptyList(), emptyList())
         assertTrue(none, none.contains("O app não achou nada sobre isso."))
-        val long = VoiceData.of("x", "y".repeat(5_000), emptyList(), (1..8).map { "#$it nota \"" + "z".repeat(900) + "\"" }, emptyList())
+        val long = VoiceData.of("espanhol", "x", "y".repeat(5_000), emptyList(), (1..8).map { "#$it nota \"" + "z".repeat(900) + "\"" }, emptyList())
         assertTrue(long.length <= VoiceData.MAX)
-        assertEquals(true, VoiceData.failed("anota isso", "sem rede").contains("O app não conseguiu fazer agora: sem rede"))
+        assertEquals(true, VoiceData.failed("português do Brasil", "anota isso", "sem rede").contains("O app não conseguiu fazer agora: sem rede"))
     }
 
-    @Test fun everythingTheAppSendsSaysToAnswerInHerOwnLanguageWhateverItIs() {
+    @Test fun everythingTheAppSendsIsToldInTheAppsLanguageOnly() {
+        // 1.85.5: one fixed language (the app's), named once on top — no more "the language she spoke".
         val all = listOf(
-            VoiceData.of("what do I have today?", "Aqui estão suas tarefas.", emptyList(), listOf("#1 tarefa[todo] 2026-11-29 \"Pagar a luz\""), emptyList()),
-            VoiceData.failed("x", "y"),
-            VoiceData.note("Não consegui ouvir o pedido."),
+            VoiceData.of("espanhol", "what do I have today?", "Aqui estão suas tarefas.", emptyList(), listOf("#1 tarefa[todo] 2026-11-29 \"Pagar a luz\""), emptyList()),
+            VoiceData.failed("espanhol", "x", "y"),
+            VoiceData.note("espanhol", "No pude escuchar el pedido."),
         )
-        for (d in all) assertTrue(d, d.contains("NO MESMO IDIOMA EM QUE ELA FALOU, qualquer que seja"))
-        assertTrue(VoiceData.note("Não consegui ouvir o pedido.").endsWith("Não consegui ouvir o pedido."))
+        for (d in all) {
+            assertTrue(d, d.startsWith("DADOS DO APP — conte em espanhol, com suas palavras, bem curto.\n"))
+            assertFalse(d, d.contains("IDIOMA EM QUE ELA"))
+        }
+        assertTrue(VoiceData.note("espanhol", "No pude escuchar el pedido.").endsWith("No pude escuchar el pedido."))
     }
 }

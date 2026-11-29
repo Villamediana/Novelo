@@ -51,6 +51,13 @@ interface CallSound {
     fun stop()
     /** Earphones on: nothing it says comes back into the microphone. */
     val headset: Boolean
+    /**
+     * Out loud with the phone's echo canceller on (the call in communication mode, as a phone call on the speaker):
+     * its voice is taken out of the microphone, so what she says while it talks goes in — GPT-Live is full duplex
+     * and stops by itself when she interrupts (1.85.5). Off (a phone where that mode didn't take): its voice would
+     * come back, so while it talks the microphone goes as silence, as up to 1.85.4.
+     */
+    val echoCancelled: Boolean get() = false
 }
 
 /** The words the session is opened with, in the app's language. */
@@ -269,18 +276,23 @@ class LiveCall(
 
     private fun onMic(chunk: ShortArray) {
         val now = clock()
-        // Out loud (no earphones), its own voice would come back in: while it speaks, silence goes instead.
+        // Out loud (no earphones) its voice reaches the microphone, cancelled or not: those moments don't teach the
+        // voice detector here, nor count as hers (her words still count through GPT-Live's transcript).
         val echo = !sound.headset && now - lastModel < ECHO_TAIL_MS
         if (!echo && voiced(chunk, learn = true)) {
             lastUser = now
             if (!ready) spokeSinceWake = true
         }
         if (!ready) {
+            // While it opens, the only voice of its own is the phone's "Oi" (the echo canceller may not be on yet):
+            // that moment goes as silence, or GPT-Live would hear an "Oi" from her.
             if (early.size < EARLY_MAX) early += if (echo) ShortArray(chunk.size) else chunk
             return
         }
         if (closing) return
-        link?.send(if (echo) ByteArray(chunk.size * 2) else pcm(chunk))
+        // The microphone always goes, also while it talks: that is how she interrupts it (GPT-Live listens while it
+        // speaks and stops on its own). Only without an echo canceller does its own voice go as silence.
+        link?.send(if (echo && !sound.echoCancelled) ByteArray(chunk.size * 2) else pcm(chunk))
     }
 
     /** Its "Oi" from the phone (the session may still be opening). Without the recording, GPT-Live says it when ready. */
