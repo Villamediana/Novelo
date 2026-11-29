@@ -50,4 +50,4 @@ JDK 21, Android SDK 37 e NDK 29 (o NDK só pro motor no celular). O endereço do
 tools/release.sh -n $'- novidade'            # versão nova, com o motor no celular (ver docs/ARCHITECTURE.md)
 ```
 
-Licenças: llama.cpp (MIT); os modelos LFM3 são baixados do Hugging Face sob a LFM Open License v1.0; o EmbeddingGemma 2 (Google), sob a Apache 2.0.
+Licenças: llama.cpp (MIT); os modelos LFM3 são baixados do Hugging Face sob a LFM Open License v1.0; o EmbeddingGemma 2 (Google), sob a Apache 2.0; o detector do “Novelo” é feito com o livekit-wakeword (LiveKit, Apache 2.0, aviso em `app/src/main/assets/licenses`) e roda no ONNX Runtime (Microsoft, MIT).
