@@ -56,25 +56,18 @@ bico da mamadeira” — com fones e o celular longe; ele entende quando ela ter
 normal, responde por voz no idioma dela e desliga sozinho. Quem conversa é o **GPT-Live** (`gpt-live-1` na Foundry),
 pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), então tudo é feito pra ela durar pouco.
 
-- **A palavra, no celular** (`wake/WakeModel.kt`): nada sai do celular antes do “Novelo”. É o jeito do openWakeWord
-  (embedding de fala do Google, Apache 2.0) com um classificador nosso, **tudo em Kotlin**, sem biblioteca nativa:
-  a cada 80 ms (1280 amostras a 16 kHz) 8 quadros mel (Hann 400 no meio de 512, FFT, 32 faixas, dB cortado no
-  mais alto do bloco − 80), o embedding dos últimos 76 quadros e a nota (0..1) dos últimos 16 embeddings. O
-  embedding é uma pilha de convoluções calculada camada por camada com o número absoluto de cada quadro: cada
-  80 ms novos calculam só as colunas novas (~12 milhões de operações em vez de ~84). Sala em silêncio (nada acima
-  de ~−62 dBFS em 1,3 s) não calcula nada; quando o som volta, o que foi pulado sai dos quadros mel guardados — a
-  nota é exatamente a mesma. Pesos em `assets/wake.bin` (`WakeWeights`), feitos por `tools/wake` (ver lá).
-- **O segundo ouvido** (`wake/WakeCheck.kt`): o detector é rápido e quase não perde, mas sozinho abriria conversa
-  pra TV. Nota ≥ 0,7 em 2 blocos seguidos → ~1,4 s em volta da palavra vão pro `hear` do servidor (o mesmo de toda
-  gravação, ~US$ 0,0001) com a dica `prompt: "Novelo."`, e só “Novelo” na transcrição (`WakeCheck.said`: “No velo”,
-  “Nobelo”, “novelu”, “Novel”… nunca “novela”) abre a conversa. O servidor sem responder (limite, ocupado): a
-  conversa abre quieta e é a transcrição do próprio GPT-Live que decide (`LiveCall.start(sure = false)`: nada é
-  ouvido nem dito; sem a palavra em ~2,6 s, fecha sem som, ~3 s cobrados). Números em `tools/wake/RESULT.md`.
-- **O treino** (`tools/wake`, LEIA-ME lá): “Novelo” sintetizado por 19 vozes Piper (pt-BR, pt-PT, es, it e as
-  multi-falante em inglês — 904 da LibriTTS-R, 109 da VCTK — com os fonemas do português), parecidas como
-  negativas (novela, modelo, cabelo, nove, Marcelo, “ao vê-lo”…), cômodos (MIT RIR), ruído e fala de fundo (MLS
-  português), níveis; negativas reais: fala em português (MLS), ACAV100M (fala, música, ruído). Vozes inteiras
-  ficam de fora pro teste. Os números da versão no ar: `tools/wake/out/RESULT.md`.
+- **A palavra, no celular** (`wake/WakeOnnx.kt`, 1.85.1): nada sai do celular antes do “Novelo”, e nada confere
+  depois — ouviu, é a conversa (pedido do Miguel: “falo Novelo e ele já fala oi”). O modelo é do
+  [livekit-wakeword](https://github.com/livekit/livekit-wakeword) (Apache 2.0): um encoder pré-treinado pra palavras de
+  ativação, condicionado ao texto “Novelo” e ajustado com as nossas falas (`tools/wake`); um ONNX só, com estado, que a
+  cada 80 ms (1280 amostras a 16 kHz) dá uma nota calibrada (0,5 ≈ meio alarme falso por hora). Roda no ONNX Runtime
+  do Android (`assets/wake/novelo.onnx`, KleidiAI desligado como no cliente deles); dispara com nota ≥ 0,7 em 2 blocos
+  seguidos: nos testes, nenhum disparo sozinho em 3¾ h de fala e ruído, 87% dos “Novelo” de vozes naturais mesmo
+  baixinhos no meio de conversa. Em silêncio (2 s abaixo de ~ −62 dBFS) o modelo nem roda; o primeiro som o acorda.
+  A 1.85.0 usava o openWakeWord em Kotlin + uma conferência no servidor (`WakeCheck`): saíram.
+- **O treino** (`tools/wake`, LEIA-ME lá): “Novelo” em 19 vozes Piper e 8 vozes do gpt-realtime, parecidas como
+  negativas (novela, modelo, cabelo, nove, Marcelo…), frases em português; o treino deles junta fala de fundo (LibriSpeech,
+  FLEURS, Common Voice), ruído (MUSAN, DNS), cômodos (MIT RIR) e calibra. Números: `tools/wake/RESULT.md`.
 - **O serviço** (`wake/WakeService.kt`, primeiro plano, tipo microfone): fica com o microfone (VOICE_RECOGNITION,
   16 kHz) e a notificação quieta “Diga “Novelo”” (com Desligar). Para quando o botão do app grava (`MicService.recording`)
   e numa ligação. O Android só deixa um serviço de microfone começar com o app na tela: ele começa pelo app
@@ -101,8 +94,8 @@ pelo servidor do Novelo; cobrado por segundo de conversa (silêncio também), en
   conversas, minutos e custo junto com o resto.
 - **Ajustes › Comando de voz** (`ui/settings/VoiceSection.kt`): “Ouvir “Novelo”” e “Conversar agora” (uma conversa
   sem a palavra, pra testar). Só aparece com o servidor do Novelo atendendo.
-- Testes: `WakeModelTest` (mel, embedding e nota iguais aos do Python, quadro a quadro, também com o modelo do app
-  numa voz de fora; silêncio e ruído constante não calculam e não mudam a nota; velocidade), `WakeCheckTest`, `LiveCallTest` (o “Oi” só depois da pausa, o pedido pro Mind, o resultado, desligar no silêncio, eco,
+- Testes: `WakeOnnxTest` (o modelo do app pelo código do app dá as notas do cliente Python do livekit-wakeword, numa voz
+  de fora dizendo “Novelo”; silêncio fica quieto), `LiveCallTest` (o “Oi” só depois da pausa, o pedido pro Mind, o resultado, desligar no silêncio, eco,
   o Mind que demora, recusa do servidor, dois pedidos numa conversa).
 
 ## Amigos e o que se compartilha (1.84.0, 2026-11-23)

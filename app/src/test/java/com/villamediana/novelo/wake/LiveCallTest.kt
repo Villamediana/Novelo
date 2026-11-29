@@ -145,42 +145,10 @@ class LiveCallTest {
         c.call.hangUp(); runCurrent()
     }
 
-    @Test fun aDoubtfulWordIsConfirmedByWhatGptLiveHeardBeforeAnythingIsSaid() = runTest {
-        val c = Call(this, oi = ShortArray(5_440) { 1000 })
-        c.call.start(List(12) { voice }, sure = false)
-        runCurrent()
-        assertEquals(0, c.confirmed)
-        feed(c, quiet, 4)
-        // No "Oi" while in doubt, and what GPT-Live says isn't heard.
-        assertTrue(c.sound.played.isEmpty())
-        ready(c)
-        c.events.binary(loud()); runCurrent()
-        assertTrue(c.sound.played.isEmpty())
-        // Its transcript of the start shows the word: sure now — the buzz, and the "Oi".
-        c.events.text("""{"type":"session.input_transcript.delta","delta":"Novelo.","start_ms":200,"end_ms":800}"""); runCurrent()
-        assertEquals(1, c.confirmed)
-        assertEquals(1, c.sound.played.size)
-        c.call.hangUp(); runCurrent()
-    }
-
-    @Test fun aDoubtfulSoundThatWasntTheWordEndsQuietly() = runTest {
-        val c = Call(this, oi = ShortArray(5_440) { 1000 })
-        c.call.start(List(12) { voice }, sure = false)
-        runCurrent()
-        ready(c)
-        c.events.text("""{"type":"session.input_transcript.delta","delta":" e a novidade da semana","start_ms":200,"end_ms":1200}"""); runCurrent()
-        feed(c, quiet, 40)
-        advanceTimeBy(200); runCurrent()
-        assertEquals(LiveCall.UNHEARD, c.end!!.code)
-        assertEquals(0, c.confirmed)
-        assertTrue(c.sound.played.isEmpty())
-        assertEquals(1, c.link.of("session.close").size)
-    }
-
-    @Test fun checkedByTheServerItsOiComesAtOnceUnlessSheWentOnTalking() = runTest {
+    @Test fun whenItIsAlreadyKnownWhetherSheWentOnTalkingItsOiComesAtOnceOrNot() = runTest {
         for (spoke in listOf(false, true)) {
             val c = Call(this, oi = ShortArray(5_440) { 1000 })
-            c.call.start(List(20) { voice }, sure = true, spoke = spoke)
+            c.call.start(List(20) { voice }, spoke = spoke)
             runCurrent()
             assertEquals(1, c.confirmed)
             assertEquals(if (spoke) 0 else 1, c.sound.played.size)
@@ -291,8 +259,6 @@ class LiveCallTest {
         assertEquals("o que eu tenho hoje?", LiveCall.clean(" Oi Novelo! o que eu tenho hoje?"))
         assertEquals("recuérdame comprar pan", LiveCall.clean("Novela, recuérdame comprar pan"))
         assertEquals("comprar novelo de lã", LiveCall.clean("comprar novelo de lã"))
-        for (heard in listOf("Novelo.", "novela,", "No velo", "Nobelo!", "Novel")) assertTrue(heard, LiveCall.CALLED_WORD.containsMatchIn(heard))
-        for (heard in listOf("novidade", "nove horas", "modelo", "no vento")) assertFalse(heard, LiveCall.CALLED_WORD.containsMatchIn(heard))
         assertEquals("Lembra de comprar leite.", Speak.of("Lembra de comprar leite"))
         assertEquals("Hoje: Pagar a luz. Ligar pro João.", Speak.of("Hoje:\n- Pagar a luz\n- **Ligar** pro João"))
     }

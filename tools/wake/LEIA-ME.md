@@ -1,47 +1,43 @@
-# A palavra “Novelo” (comando de voz, 1.85)
+# A palavra “Novelo” (comando de voz)
 
-Como o detector do app (`app/src/main/java/com/villamediana/novelo/wake/WakeModel.kt`, pesos em
-`app/src/main/assets/wake.bin`) foi feito, e como refazer. Tudo em CPU; nas 2 vCPUs do VPS, ~1 h 30.
+Como o detector do app (`app/src/main/java/com/villamediana/novelo/wake/WakeOnnx.kt`, modelo em
+`app/src/main/assets/wake/novelo.onnx`) foi feito, e como refazer.
 
-## O que é
+## O que é (1.85.1)
 
-O jeito do [openWakeWord](https://github.com/dscripka/openWakeWord) (Apache 2.0): o embedding de fala do Google
-(`speech_embedding`, congelado) e um classificador pequeno nosso por cima. A cada 80 ms: 8 quadros mel, um
-embedding (96 números) dos últimos 76 quadros, e a nota dos últimos 16 embeddings (1,3 s). O app faz tudo em
-Kotlin (sem biblioteca nativa) e `WakeModelTest` confere quadro a quadro com o Python daqui.
+[livekit-wakeword](https://github.com/livekit/livekit-wakeword) (Apache 2.0): um encoder pré-treinado pra palavras de
+ativação, condicionado ao texto “Novelo” e ajustado (as 2 últimas camadas e a cabeça) com as nossas falas. Sai um ONNX
+com estado (80 ms por passo) calibrado pra nota 0,5 ≈ 0,5 alarme falso por hora. O app dispara com 0,7 em 2 blocos
+seguidos (escolhido em `RESULT.md`) e já abre a conversa, sem conferir nada.
 
-## Os passos
+A 1.85.0 tinha o openWakeWord em Kotlin + uma conferência pela transcrição do servidor; o benchmark do livekit-wakeword
+(89% a 0,5 alarme/h contra 46% do openWakeWord) e os nossos números (RESULT.md) fizeram trocar.
+
+## Os passos (CPU, 2 vCPUs: ~2 h de treino)
 
 ```bash
-python3 -m venv venv && ./venv/bin/pip install -r requirements.txt   # torch da página CPU
-# vozes Piper (rhasspy/piper-voices): as de VOICES em gen.py, em models/piper/
-# dados: MLS português (facebook/multilingual_librispeech: 9_hours, dev, test), MIT RIR (16 kHz),
-#        openwakeword_features (validation_set_features.npy e o começo do ACAV100M, ~2 GB por Range)
+python3 -m venv lk-venv && ./lk-venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+git clone https://github.com/livekit/livekit-wakeword && ./lk-venv/bin/pip install -e "livekit-wakeword[train]"
 
-# 1. falas sintéticas: "Novelo" e parecidas, vozes de teste separadas (gen.py › HELD)
-./venv/bin/python gen.py pos train 4000 11      # e 12; neg train 4000 21 (e 22); pos test 500 31; neg test 500 41
-#    vozes naturais do gpt-realtime (Foundry; ~US$ 2): uma sessão por voz, as falas de lines_rt.txt
-node rt.mjs <voz> lines_rt.txt data/rt && ./venv/bin/python rt_pack.py     # cedar e shimmer ficam pro teste
-#    (sets de negativas feitos antes da correção da lista: neg_texts2.py acha as que diziam "novelo")
-# 2. features do jeito do celular (cômodo, ruído, fala de fundo, nível)
-./venv/bin/python features.py clips data/gen/pos_train_11.npz data/feat2/pos_train_11.npy pos 2 111   # feat_pos.sh, feat_rt.sh
-./venv/bin/python features.py speech data/mlsfull/pt_9h.parquet data/feat2/speech_train.npy 120 7
-./venv/bin/python features.py speech data/mlsfull/pt_test.parquet data/feat2/speech_test.npy 150 8
-# 3. treino e números (recall nas vozes de fora, alarmes falsos por hora de fala de verdade)
-./venv/bin/python train.py out/clf.npz 12000
-./venv/bin/python stream_test.py out/clf.npz data/gen/pos_test_31.npz 30 5 --neg data/gen/neg_test_41.npz
-./venv/bin/python eval_real.py out/clf.npz data/mls/novelo data/mls/novela
-# 4. o arquivo do app e a fixture do teste
-./venv/bin/python oww_ref.py export out/clf.npz ../../app/src/main/assets/wake.bin
-./venv/bin/python fixture.py out/clf.npz <um.wav> ../../app/src/test/resources/wake <nome>
+# 1. as falas (sem o TTS pago do LiveKit: as nossas)
+python gen.py pos train 4000 11 …             # Piper: "Novelo" e parecidas, vozes de teste separadas (gen.py › HELD)
+node rt.mjs <voz> lines_rt.txt data/rt && python rt_pack.py   # 10 vozes do gpt-realtime (Foundry, ~US$ 2)
+# 2. no cache de clipes do livekit-wakeword (positive / adversarial / speech)
+./lk-venv/bin/python build_data.py
+# 3. treino, calibração, export (o treino baixa ~4 GB de ruído/cômodos e lê fala de fundo do Hugging Face)
+systemd-run --scope -p MemoryMax=5G ./lk-venv/bin/python train_novelo.py 1500 novelo.onnx 0
+# 4. o dia simulado com vozes de fora; depois as notas guardadas (3 dias + 150 min de fala) e os limiares, finos
+./lk-venv/bin/python eval_stream.py novelo.onnx 25
+./lk-venv/bin/python eval_fine.py novelo.onnx days days.npz & ./lk-venv/bin/python eval_fine.py novelo.onnx speech speech.npz; wait
+./lk-venv/bin/python sweep.py days.npz speech.npz        # → WakeService.THRESHOLD / PATIENCE
+# 5. no app, e a fixture do teste
+cp novelo.onnx ../../app/src/main/assets/wake/novelo.onnx
+./lk-venv/bin/python fixture_onnx.py novelo.onnx ../../app/src/test/resources/wake/novelo_real.wav ../../app/src/test/resources/wake/novelo_real.json
 ```
 
-Rode cada passo pesado num escopo com memória limitada (`systemd-run --scope -p MemoryMax=3G …`): o VPS também
-roda a produção. `gen.py` carrega no máximo 2 vozes por vez (cada uma ~200 MB).
+`train_novelo.py` roda sem processos de dados (`workers=0`): cada um carregaria sua cópia do ruído (~3 GB). O VPS
+também roda a produção: treino sempre num escopo com memória limitada, e nada pesado ao lado (dobra o tempo).
 
-## Números da versão no ar
+## Números
 
-Ver `RESULT.md` (o limiar escolhido está em `WakeService.THRESHOLD`/`PATIENCE`). O que aprendi errando:
-um "Novelo" afogado em fala de fundo ensina que fala é "Novelo" (positivos só 6–30 dB acima do fundo); a lista
-de parecidas nunca pode conter a própria palavra; rede pequena com dropout e o começo da janela trocado por
-outro áudio (a palavra está no fim) — a primeira rodada decorava o treino.
+`RESULT.md`. Gravações de gente de verdade dizendo “Novelo” são o que mais melhoraria.

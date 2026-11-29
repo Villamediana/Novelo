@@ -87,7 +87,7 @@ class LiveCall(
     private val ask: suspend (String) -> String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val ended: (End) -> Unit = {},
-    /** "Novelo" is sure (said, or confirmed by GPT-Live's own transcript): the service buzzes then. */
+    /** The call begins (the service buzzes). */
     private val confirmed: () -> Unit = {},
 ) {
     /** How it ended: [code] null is a normal end (the conversation was over); else the server's reason. */
@@ -139,21 +139,15 @@ class LiveCall(
     private var voicedRun = 0
     private var micSinceWake = 0
     private var greeted = false
-    /** A score in the doubtful band: until GPT-Live's transcript shows the word, nothing is heard or said. */
-    private var verifying = false
-    private var readyAt = 0L
 
     /**
      * Starts the call. [preroll]: what the microphone heard from the word on (what she may have said at once).
-     * [sure] false: the score was in the doubtful band — the session opens quietly and the word is looked for in
-     * GPT-Live's transcript of the preroll; not there in a couple of seconds, it ends without a sound (~3 s billed).
+     * [spoke]: already known whether she went on talking after the word (null: the next moments of microphone say).
      */
-    fun start(preroll: List<ShortArray>, sure: Boolean = true, spoke: Boolean? = null) {
+    fun start(preroll: List<ShortArray>, spoke: Boolean? = null) {
         if (active) return
         active = true
-        verifying = !sure
-        if (sure) confirmed()
-        // Already known (the server looked at the word while she went on, or not): no waiting for the microphone.
+        confirmed()
         if (spoke != null) {
             spokeSinceWake = spoke
             micSinceWake = GREET_AFTER
@@ -164,7 +158,7 @@ class LiveCall(
         // she kept talking after it (a command in one breath: no "Oi") the microphone says from here on.
         early += preroll
         job = scope.launch { loop() }
-        if (spoke == false && sure) events.trySend(Ev.Greet)
+        if (spoke == false) events.trySend(Ev.Greet)
         ticker = scope.launch { while (true) { delay(TICK_MS); events.trySend(Ev.Tick) } }
         link = dialer.dial(object : LiveEvents {
             override fun opened() { events.trySend(Ev.Opened) }
@@ -194,10 +188,10 @@ class LiveCall(
                 is Ev.Mic -> {
                     onMic(e.chunk)
                     // A moment after "Novelo" (~0.25 s): she didn't go on talking → its "Oi", from the phone, at once.
-                    if (++micSinceWake == GREET_AFTER && !spokeSinceWake && !greeted && !verifying) greetHere()
+                    if (++micSinceWake == GREET_AFTER && !spokeSinceWake && !greeted) greetHere()
                 }
                 Ev.Wake -> lastUser = clock()
-                Ev.Greet -> if (!greeted && !verifying) greetHere()
+                Ev.Greet -> if (!greeted) greetHere()
                 Ev.HangUp -> close()
                 Ev.Tick -> tick()
                 is Ev.Gather -> gather(e.id, e.offset)
@@ -220,8 +214,7 @@ class LiveCall(
         when (e.str("type")) {
             "novelo.ready" -> {
                 ready = true
-                readyAt = clock()
-                if (!spokeSinceWake && !greeted && !verifying && words.greetAudio == null) sendJson(buildJsonObject {
+                if (!spokeSinceWake && !greeted && words.greetAudio == null) sendJson(buildJsonObject {
                     put("type", "session.instructions.append"); put("delegation_id", JsonNull); put("content", words.greet)
                 })
                 // What was heard while it opened (her command, if she didn't wait), at once.
@@ -233,14 +226,6 @@ class LiveCall(
                 heard += Piece(start, e.long("end_ms") ?: start, e.str("delta").orEmpty())
                 lastUser = clock()
                 userEver = true
-                // The doubtful word, looked for in what GPT-Live heard at the start (the preroll).
-                if (verifying && CALLED_WORD.containsMatchIn(heard.filter { it.start < VERIFY_SPAN_MS }.joinToString("") { it.text })) {
-                    verifying = false
-                    confirmed()
-                    if (!spokeSinceWake) greetHere().also { if (words.greetAudio == null) sendJson(buildJsonObject {
-                        put("type", "session.instructions.append"); put("delegation_id", JsonNull); put("content", words.greet)
-                    }) }
-                }
             }
             "session.output_transcript.delta" -> lastModel = clock()
             "session.delegation.created" -> {
@@ -278,8 +263,6 @@ class LiveCall(
     private fun onAudio(bytes: ByteArray) {
         val pcm = ShortArray(bytes.size / 2)
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
-        // Not confirmed yet: whatever it says (to a TV, to someone else) isn't heard.
-        if (verifying) return
         if (rms(pcm) > MODEL_VOICE) lastModel = clock()
         if (!closing || clock() - closingAt < CLOSE_WAIT_MS) sound.play(pcm)
     }
@@ -317,12 +300,7 @@ class LiveCall(
             return
         }
         if (!ready) {
-            if (now - t0 > READY_MS) finish(if (verifying) UNHEARD else "busy", null)
-            return
-        }
-        if (verifying) {
-            // Nobody called it: it ends quietly.
-            if (now - readyAt > VERIFY_MS) { closing = true; closingAt = now; sendJson(buildJsonObject { put("type", "session.close") }); finish(UNHEARD, null) }
+            if (now - t0 > READY_MS) finish("busy", null)
             return
         }
         if (pending > 0) {
@@ -379,13 +357,7 @@ class LiveCall(
 
     companion object {
         const val RATE = 16000
-        /** The end of a doubtful wake that GPT-Live's transcript didn't confirm: no buzz, no word. */
-        const val UNHEARD = "unheard"
-        /** How long after ready the transcript may take to show the word, and how far into the session it looks. */
-        const val VERIFY_MS = 2_600L
-        const val VERIFY_SPAN_MS = 2_500L
-        /** "Novelo" as a transcript may write it ("Novelo", "novela", "No velo", "Nobelo", "Novel"). */
-        val CALLED_WORD = Regex("""\bno\s?[vb]e+l""", RegexOption.IGNORE_CASE)
+
         const val TICK_MS = 200L
         /** From "Novelo" to the server ready (the call costs nothing until then, but she waits). */
         const val READY_MS = 10_000L

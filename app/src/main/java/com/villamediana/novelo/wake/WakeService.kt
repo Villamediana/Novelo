@@ -70,7 +70,7 @@ object WakePrefs {
 class WakeService : Service() {
     @Volatile private var running = false
     private var thread: Thread? = null
-    private var listener: WakeListener? = null
+    private var listener: WakeOnnx? = null
     @Volatile private var call: LiveCall? = null
     private var player: CallPlayer? = null
     private var focus: AudioFocusRequest? = null
@@ -79,8 +79,6 @@ class WakeService : Service() {
     private var lastWake = 0L
     private var above = 0
     private var fired = false
-    /** While the server looks at a doubtful word: the microphone heard since (it goes to the call if it was the word). */
-    @Volatile private var checking: MutableList<ShortArray>? = null
     @Volatile private var talkOnce = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -109,7 +107,7 @@ class WakeService : Service() {
         }
         if (intent?.action == ACTION_TALK) talkOnce = true
         if (!running) start()
-        if (intent?.action == ACTION_TALK) begin(emptyList(), sure = true)
+        if (intent?.action == ACTION_TALK) begin(emptyList())
         return if (WakePrefs.on(this)) START_STICKY else START_NOT_STICKY
     }
 
@@ -141,8 +139,7 @@ class WakeService : Service() {
     /** The microphone, 80 ms at a time: to the listener, and to the call while there is one. */
     @SuppressLint("MissingPermission")
     private fun loop() {
-        val weights = runCatching { WakeWeights(assets.open("wake.bin").use { it.readBytes() }) }.getOrNull()
-        listener = weights?.let { WakeListener(it) }
+        listener = runCatching { WakeOnnx(assets.open(MODEL).use { it.readBytes() }) }.getOrNull()
         val chunk = ShortArray(CHUNK)
         while (running) {
             // The app's own recording, a phone call: the microphone is theirs; this waits.
@@ -185,7 +182,7 @@ class WakeService : Service() {
         while (ring.size > RING) ring.removeFirst()
         val now = System.currentTimeMillis()
         val score = runCatching { listener?.feed(c) ?: 0f }.getOrDefault(0f)
-        // Over the line for [PATIENCE] blocks in a row: maybe "Novelo" — the server's ear decides ([check]).
+        // Over the line for [PATIENCE] blocks in a row: "Novelo" — the conversation opens at once.
         var fire = false
         if (score >= THRESHOLD) {
             above++
@@ -204,42 +201,11 @@ class WakeService : Service() {
             if (fire) current.wake()
             return
         }
-        val pending = checking
-        if (pending != null) synchronized(pending) { pending += c }
-        else if (fire) check(ring.toList().takeLast(PREROLL))
+        if (fire) begin(ring.toList().takeLast(PREROLL))
     }
 
-    /**
-     * The detector heard something like "Novelo": the server writes down ~1.4 s around it ([WakeCheck]) and only
-     * the word opens the conversation. Meanwhile the microphone is kept (what she says right after goes to the call).
-     * The server not answering (its limit, busy): GPT-Live's own transcript decides instead (a quiet start).
-     */
-    private fun check(word: List<ShortArray>) {
-        val graph = NoveloApplication.graph
-        if (!graph.server.available || !graph.net.online()) return
-        val after = ArrayList<ShortArray>()
-        checking = after
-        graph.scope.launch {
-            // The end of the word, a moment after the detector fired.
-            while (synchronized(after) { after.size } < CHECK_AFTER && running) kotlinx.coroutines.delay(40)
-            val audio = (word + synchronized(after) { after.take(CHECK_AFTER) }).let { parts ->
-                ShortArray(parts.sumOf { it.size }).also { out -> var at = 0; for (p in parts) { p.copyInto(out, at); at += p.size } }
-            }
-            val heard = WakeCheck(graph.server).heard(audio)
-            val got = synchronized(after) { checking = null; after.toList() }
-            if (!running || call != null) return@launch
-            val loud = word.maxOf { LiveCall.rms(it) }
-            val spoke = got.drop(CHECK_AFTER).any { LiveCall.rms(it) > maxOf(300.0, loud * 0.25) }
-            when (heard) {
-                WakeCheck.Heard.YES -> begin(word + got, sure = true, spoke = spoke)
-                WakeCheck.Heard.UNKNOWN -> begin(word + got, sure = false, spoke = spoke)
-                WakeCheck.Heard.NO -> {}
-            }
-        }
-    }
-
-    /** "Novelo" heard (or "Conversar agora"): the conversation opens; a buzz once the word is sure. */
-    private fun begin(preroll: List<ShortArray>, sure: Boolean, spoke: Boolean? = null) {
+    /** "Novelo" heard (or "Conversar agora"): a buzz, its "Oi", and the conversation opens. */
+    private fun begin(preroll: List<ShortArray>) {
         if (call != null) return
         val graph = NoveloApplication.graph
         if (!graph.server.available) return
@@ -261,7 +227,7 @@ class WakeService : Service() {
         )
         call = c
         foreground()
-        c.start(preroll, sure, spoke)
+        c.start(preroll)
     }
 
     private fun ended(end: LiveCall.End) {
@@ -270,9 +236,7 @@ class WakeService : Service() {
         dropFocus()
         releaseWake()
         if (end.code == null) buzz(longArrayOf(0, 30, 90, 30), intArrayOf(0, 120, 0, 120))
-        else if (end.code == LiveCall.UNHEARD) {
-            // A doubtful sound that wasn't "Novelo": nothing to tell.
-        } else {
+        else {
             buzz(longArrayOf(0, 260), intArrayOf(0, 255))
             tell(this, when (end.code) {
                 "plan" -> t(R.string.need_novelo_ended)
@@ -370,12 +334,11 @@ class WakeService : Service() {
         /** Last ~2 s of microphone kept: the word and what she says right after it go to the call. */
         const val RING = 25
         const val PREROLL = 14
-        /** Blocks after the detector fired that still go to the server's look (the word's end). */
-        const val CHECK_AFTER = 3
+        /** The wake word model (tools/wake: livekit-wakeword fine-tuned on "Novelo"). */
+        const val MODEL = "wake/novelo.onnx"
         /**
-         * The detector's line, for so many 80 ms blocks in a row (tools/wake/RESULT.md: 88% of held-out natural
-         * voices saying "Novelo" amid talk and noise; ~36 times an hour of nonstop speech it fires on something
-         * else — each only a server look, never a conversation, unless the transcript says "Novelo").
+         * The detector's line, for so many 80 ms blocks in a row (tools/wake/RESULT.md): no false wake in 3¾ h of
+         * held-out speech and noise, 87% of natural voices' "Novelo" heard even low under talk.
          */
         const val THRESHOLD = 0.7f
         const val PATIENCE = 2
