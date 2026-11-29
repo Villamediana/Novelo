@@ -14,3 +14,4 @@ dist/
 .host-build/
 .host-build.log
 third_party/llama.cpp/
+.kotlin/

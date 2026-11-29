@@ -51,8 +51,8 @@ android {
         applicationId = "com.villamediana.novelo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 127
-        versionName = "1.85.0"
+        versionCode = 128
+        versionName = "1.85.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "HAS_LOCAL_ENGINE", withNative.toString())
         buildConfigField("String", "NOVELO_SERVER", "\"" + noveloServer + "\"")
@@ -157,6 +157,11 @@ room {
     schemaDirectory("$projectDir/schemas")
 }
 
+// JVM tests run the wake word model with the desktop ONNX Runtime (same API); the Android one would clash.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
+}
+
 gradle.taskGraph.whenReady {
     val wantsRelease = allTasks.any { it.project == project && it.name.contains("Release") && (it.name.startsWith("assemble") || it.name.startsWith("package") || it.name.startsWith("bundle")) }
     if (wantsRelease && signingProps.getProperty("storeFile") == null) {
@@ -208,8 +213,12 @@ dependencies {
     // Reading the Novelo on the computer's code (on the phone, no network).
     implementation(libs.mlkit.barcode)
     implementation(libs.exif)
+    // "Novelo" with the phone locked: the wake word model (livekit-wakeword, ONNX) runs on the phone.
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
+    // The same model in the JVM tests (the Android library's native code doesn't load there).
+    testImplementation(libs.onnxruntime.jvm)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.coroutines.test)
